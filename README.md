@@ -82,6 +82,37 @@ Costs vary depending on the storage mode. Fixed costs (EC2 t4g.nano, CloudWatch,
 | 500 GB | ~$56.5 | ~$18.5 | 67% |
 | 1 TB | ~$109 | ~$32 | 71% |
 
+### How does this compare to other solutions?
+
+quietsync is not the cheapest storage option — it's designed for users who need **cryptographically guaranteed data sovereignty**. Here's how S3 mode compares:
+
+**vs. commercial cloud storage**
+
+| Service | 100 GB | 1 TB | Data sovereignty |
+|---|---|---|---|
+| **quietsync (S3 mode)** | **~$7.3** | **~$32** | Your AWS account, encryption keys only on your PCs |
+| Google One | $2.5 | — ($10/2TB) | Google's infrastructure, Google holds keys |
+| Dropbox Plus | — | — ($12/2TB) | Dropbox infrastructure, Dropbox holds keys |
+| OneDrive (M365) | — | $7 | Microsoft infrastructure, Microsoft holds keys |
+
+**vs. end-to-end encrypted services**
+
+| Service | 100 GB | 1 TB | Trust model |
+|---|---|---|---|
+| **quietsync (S3 mode)** | **~$7.3** | **~$32** | Encryption keys exist only on your PCs — cryptographically enforced |
+| Tresorit | — ($10/1TB) | $10 | Zero-knowledge *claimed* — Swiss jurisdiction, closed source |
+| ProtonDrive | ~$4 (200GB) | ~$10 (Unlimited) | Zero-knowledge *claimed* — Swiss jurisdiction, partially open source |
+
+**vs. self-hosted alternatives**
+
+| Setup | 100 GB | 1 TB | Ease of operation |
+|---|---|---|---|
+| **quietsync (S3 mode)** | **~$7.3** | **~$32** | `cdk deploy`, automated health checks & key rotation |
+| Hetzner VPS + Syncthing | ~$8 | ~$52 | Manual setup, manual maintenance |
+| Oracle Cloud Free Tier | ~$0 | — | Free but limited (200 GB max), manual setup, no SLA |
+
+**Key takeaway:** quietsync with S3 mode is cost-competitive with self-hosted alternatives while providing automated operations. Compared to E2E encrypted services, you pay more — but in return you get **verifiable** encryption where no third party can ever access your data, not even in theory.
+
 ## Prerequisites
 
 - AWS account with CDK bootstrapped
