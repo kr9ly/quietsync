@@ -1,5 +1,7 @@
 # quietsync
 
+[日本語](README.ja.md)
+
 Secure, self-hosted file sync across multiple machines — works even when they're never online at the same time.
 
 ```

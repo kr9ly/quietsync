@@ -1,0 +1,180 @@
+# quietsync
+
+[English](README.md)
+
+複数マシン間のセキュアなセルフホスト型ファイル同期 — マシンが同時にオンラインでなくても動作します。
+
+```
+PC-A (WSL2)           AWS EC2 (常時起動)          PC-B (WSL2)
+┌───────────┐      ┌──────────────────┐      ┌───────────┐
+│ Syncthing  │◄────►│  Syncthing       │◄────►│ Syncthing  │
+│ + quietsync│      │  + Tailscale     │      │ + quietsync│
+└───────────┘      │  + EBS (gp3)     │      └───────────┘
+            Tailscale VPN (WireGuard)
+```
+
+## これは何？
+
+quietsyncは、クラウド同期サービスとセルフホストソリューションのギャップを埋めます:
+
+- **Dropbox/Google Driveと違い** — データは自分のAWSアカウント内に留まる
+- **素のSyncthingと違い** — マシンが同時にオンラインでなくても動作（EC2リレーがデータを保持）
+- **Gitと違い** — あらゆるファイルタイプを自動同期、手動コミット不要
+- **rsyncと違い** — 双方向同期とコンフリクト検出
+
+## 特徴
+
+- **非同期同期** — EC2リレーが常にデータを保持し、次にオンラインになったマシンが取得可能
+- **ゼロトラストネットワーキング** — Tailscale (WireGuard) + Syncthing (TLS) の二重暗号化、公開ポートなし
+- **Infrastructure as Code** — AWSスタック全体をCDKで管理（`npx cdk deploy`）
+- **宣言的フォルダ管理** — マスター設定でフォルダを定義、各PCがローカルパスにマッピング
+- **自己修復** — Syncthing証明書をS3にバックアップ（再構築してもDevice IDを維持）、EBSの日次スナップショット
+- **ヘルスモニタリング** — ディスク/メモリ/プロセスを15分ごとにチェック、CloudWatch Alarm、メールアラート
+- **コンフリクト検出** — `quietsync conflicts` でSyncthingのコンフリクトファイルを一覧表示
+- **Tailscale auth keyローテーション** — LambdaがOAuth経由で毎日キーを更新、静的シークレット不要
+
+## コスト
+
+| リソース | 月額 |
+|---|---|
+| EC2 t4g.nano | 約$3.1 |
+| EBS gp3 30GB | 約$2.4 |
+| EBSスナップショット（7世代） | 約$0.75 |
+| CloudWatchカスタムメトリクス | 約$0.90 |
+| S3, Lambda, SNS | 約$0 |
+| **合計** | **約$7.2/月** |
+
+## 前提条件
+
+- CDKブートストラップ済みのAWSアカウント
+- [Tailscale](https://tailscale.com/) アカウント（無料プラン可）
+- 各クライアントPCにSyncthingがインストール済み
+- Node.js 18+
+
+## セットアップ
+
+### 1. Tailscaleの準備
+
+[Tailscale Admin Console](https://login.tailscale.com/admin/settings/keys)（Settings > OAuth clients、スコープ: `devices:write`）でOAuthクライアントを作成。
+
+Tailscale ACLに追加:
+```json
+"tagOwners": {
+  "tag:quietsync-relay": ["autogroup:admin"]
+}
+```
+
+認証情報をAWSに保存:
+```bash
+aws secretsmanager create-secret \
+  --name "quietsync/tailscale-oauth" \
+  --secret-string '{"client_id":"...","client_secret":"..."}'
+```
+
+### 2. インフラのデプロイ
+
+```bash
+git clone <repo>
+cd quietsync
+npm install
+npx cdk deploy -c alertEmail=you@example.com
+```
+
+デプロイ後、初回のauth keyローテーションを実行:
+```bash
+aws lambda invoke --function-name <RotationFunctionName from output> /dev/stdout
+```
+
+### 3. クライアントPCの初期化
+
+各PCにTailscaleとSyncthingをインストールし、以下を実行:
+
+```bash
+# Tailscaleの認証（ブラウザログイン、初回のみ）
+sudo tailscale up
+
+# quietsync CLIのインストール
+cd cli && npm install && npm run build && npm link
+
+# リレーのDevice IDを取得（EC2セットアップログまたはSyncthing GUIから）
+# quietsyncの初期化
+quietsync init <RELAY-DEVICE-ID> --relay-address tcp://100.x.x.x:22000
+```
+
+### 4. フォルダの追加
+
+メタフォルダが同期されたら（`quietsync status` で確認）:
+
+```bash
+# 利用可能なフォルダを確認
+quietsync status
+
+# フォルダをローカルパスにマッピング
+quietsync add my-project ~/projects/my-project
+
+# 各PCで異なるローカルパスを使用可能
+# PC-A: quietsync add my-project ~/projects/my-project
+# PC-B: quietsync add my-project ~/work/my-project
+```
+
+## CLIコマンド
+
+| コマンド | 説明 |
+|---|---|
+| `quietsync init <device-id>` | このマシンで初期化（初回のみ） |
+| `quietsync status` | 全フォルダの同期状態を表示 |
+| `quietsync add <id> <path>` | フォルダをローカルディレクトリにマッピング |
+| `quietsync remove <id>` | フォルダマッピングを削除（ローカルデータは保持） |
+| `quietsync sync` | 全マッピングをSyncthing設定と同期 |
+| `quietsync conflicts` | 全フォルダのコンフリクトファイルを一覧表示 |
+
+## マスター設定
+
+マスター設定（`master-config.json`）は全同期フォルダを定義し、EC2リレー上に置かれます。専用のSyncthingメタフォルダ経由でクライアントに配布されます。
+
+```json
+{
+  "version": 1,
+  "relayDeviceId": "XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX",
+  "relayAddress": "tcp://100.x.x.x:22000",
+  "folders": [
+    {
+      "id": "my-project",
+      "label": "My Project",
+      "stignore": ["node_modules", "dist", ".next"]
+    }
+  ]
+}
+```
+
+## 障害復旧
+
+| シナリオ | 復旧方法 | クライアント側の対応 |
+|---|---|---|
+| EBS破損 | 日次スナップショットから復元 | なし |
+| EC2インスタンス喪失 | `cdk deploy` — 証明書はS3から復元、同一Device ID | なし（自動再接続） |
+| S3 + スナップショット喪失 | `cdk deploy` — 新規Device ID | `quietsync init --force` |
+
+## プロジェクト構成
+
+```
+quietsync/
+├── bin/quietsync.ts              # CDKアプリエントリポイント
+├── lib/quietsync-stack.ts        # AWSインフラ（EC2, S3, Lambda, DLM, CloudWatch）
+├── lambda/rotate-auth-key/
+│   └── index.mjs                 # Tailscale auth keyローテーション
+├── scripts/
+│   └── user-data.sh              # EC2ブートストラップ（Tailscale + Syncthing + ヘルスチェック）
+├── cli/
+│   └── src/
+│       ├── index.ts              # CLIエントリ（commander）
+│       ├── commands/             # init, status, add, remove, sync, conflicts
+│       ├── config/               # マスター/ローカル設定管理
+│       └── syncthing/            # Syncthing REST APIクライアント
+├── cdk.json
+└── package.json
+```
+
+## ライセンス
+
+MIT
