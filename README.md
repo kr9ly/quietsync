@@ -40,6 +40,7 @@ quietsync bridges the gap between cloud sync services and self-hosted solutions:
 - **Relay-side encryption (censorship resistance)** — optional end-to-end encryption using Syncthing's Untrusted Device feature; the relay stores only encrypted blobs, protecting data from AWS-level inspection and legal disclosure requests
 - **Infrastructure as Code** — entire AWS stack managed with CDK (`npx cdk deploy`)
 - **Declarative folder management** — master config defines folders, each PC maps them to local paths
+- **Flexible storage backends** — choose between EBS (low latency, simple) or S3 (cost-effective at scale, encryption enforced)
 - **Self-healing** — Syncthing certificates backed up to S3 (preserves Device ID across rebuilds), daily EBS snapshots
 - **Health monitoring** — disk/memory/process checks every 15 min, CloudWatch Alarm, email alerts
 - **Conflict detection** — `quietsync conflicts` finds and lists Syncthing conflict files
@@ -48,29 +49,38 @@ quietsync bridges the gap between cloud sync services and self-hosted solutions:
 
 ## Cost
 
-Base cost with the default 30GB storage (us-east-1):
+Costs vary depending on the storage mode. Fixed costs (EC2 t4g.nano, CloudWatch, Lambda, etc.) are ~$4.0/month in both modes. All prices are for us-east-1.
 
-| Resource | Monthly |
-|---|---|
-| EC2 t4g.nano | ~$3.1 |
-| EBS gp3 30GB | ~$2.4 |
-| EBS Snapshots (7 generations) | ~$0.75 |
-| CloudWatch custom metrics | ~$0.90 |
-| S3, Lambda, SNS | ~$0 |
-| **Total** | **~$7.2/month** |
+### EBS mode (default)
 
-### Storage cost scaling
-
-The cost changes primarily with EBS volume size. You can configure it via `-c volumeSizeGb=<size>` at deploy time.
-
-| Storage | EBS | Snapshots* | Total (incl. fixed) |
+| Storage | EBS ($0.08/GB) | Snapshots* | Total |
 |---|---|---|---|
 | 30 GB (default) | $2.4 | ~$0.75 | **~$7.2/month** |
 | 100 GB | $8.0 | ~$2.5 | **~$14.5/month** |
 | 500 GB | $40.0 | ~$12.5 | **~$56.5/month** |
 | 1 TB | $80.0 | ~$25.0 | **~$109/month** |
 
-\* EBS Snapshots are incremental — actual cost depends on daily change rate. Estimates assume ~10% daily change with 7 generations. Fixed costs (EC2, CloudWatch, etc.) are ~$4.0/month.
+\* EBS Snapshots are incremental — estimates assume ~10% daily change with 7 generations.
+
+### S3 mode
+
+| Storage | S3 ($0.023/GB) | API calls** | Total |
+|---|---|---|---|
+| 30 GB | $0.69 | ~$0.5 | **~$5.2/month** |
+| 100 GB | $2.3 | ~$1 | **~$7.3/month** |
+| 500 GB | $11.5 | ~$3 | **~$18.5/month** |
+| 1 TB | $23.0 | ~$5 | **~$32/month** |
+
+\*\* S3 API call costs depend on file count and sync frequency. Estimates assume moderate usage. No snapshots needed — S3 provides 99.999999999% durability by default.
+
+### Cost comparison at a glance
+
+| Storage | EBS mode | S3 mode | Savings |
+|---|---|---|---|
+| 30 GB | ~$7.2 | ~$5.2 | 28% |
+| 100 GB | ~$14.5 | ~$7.3 | 50% |
+| 500 GB | ~$56.5 | ~$18.5 | 67% |
+| 1 TB | ~$109 | ~$32 | 71% |
 
 ## Prerequisites
 
@@ -105,7 +115,12 @@ aws secretsmanager create-secret \
 git clone <repo>
 cd quietsync
 npm install
+
+# EBS mode (default)
 npx cdk deploy -c alertEmail=you@example.com
+
+# Or S3 mode (lower cost, encryption enforced)
+npx cdk deploy -c alertEmail=you@example.com -c storageType=s3
 ```
 
 After deploy, trigger initial auth key rotation:
@@ -155,6 +170,53 @@ If encryption is enabled and no password is configured yet, you will be prompted
 ```bash
 quietsync add my-project ~/projects/my-project --encryption-password "your-secret-password"
 ```
+
+## Storage Modes
+
+quietsync supports two storage backends for the EC2 relay. Choose at deploy time with `-c storageType=ebs` (default) or `-c storageType=s3`.
+
+### EBS mode (default)
+
+```bash
+npx cdk deploy                          # 30GB default
+npx cdk deploy -c volumeSizeGb=100      # custom size
+```
+
+Syncthing data is stored directly on an EBS gp3 volume attached to the EC2 instance.
+
+- **Performance:** Low latency, native filesystem — best sync speed for Syncthing
+- **Disaster recovery:** Daily automated EBS snapshots (7 generations by default)
+- **Encryption:** Optional (`"encryption": true` in master config)
+- **Best for:** Small to medium data volumes (up to ~100 GB), users who prioritize sync speed
+
+### S3 mode
+
+```bash
+npx cdk deploy -c storageType=s3
+```
+
+Syncthing data is stored in a dedicated S3 bucket, mounted to the EC2 instance via [mountpoint-s3](https://github.com/awslabs/mountpoint-for-amazon-s3) (AWS official S3 FUSE client).
+
+- **Performance:** Higher latency than EBS for metadata operations (file listing, rename). Syncthing sync will be slower, especially with many small files. Throughput for large file transfers is comparable.
+- **Disaster recovery:** No snapshots needed — S3 provides 99.999999999% (11 nines) durability natively
+- **Encryption:** Always required (`"encryption": true` is enforced by the CLI). S3 has a broader access surface than EBS (accessible via API, not just the instance), so encryption is mandatory to protect data.
+- **Best for:** Large data volumes (100 GB+), cost-sensitive deployments, users who prioritize censorship resistance
+
+### Comparison
+
+| | EBS mode | S3 mode |
+|---|---|---|
+| Storage cost | $0.08/GB/month | $0.023/GB/month |
+| Snapshots | Required (included) | Not needed |
+| Cost at 1 TB | ~$109/month | ~$32/month |
+| Sync latency | Low | Higher (FUSE overhead) |
+| File listing speed | Fast | Slower (S3 API calls) |
+| Large file throughput | Fast | Comparable |
+| Encryption | Optional | **Required** |
+| Root volume | Configurable (default 30 GB) | Fixed 8 GB (OS only) |
+| Durability | 99.999% (EBS) + snapshots | 99.999999999% (S3) |
+
+> **Note:** You cannot switch storage modes on an existing deployment without data migration. Choose your storage mode before initial deployment, or plan for a manual data transfer if switching later.
 
 ## Relay-Side Encryption
 
@@ -247,6 +309,7 @@ The master config (`master-config.json`) defines all sync folders and lives on t
   "version": 1,
   "relayDeviceId": "XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX",
   "relayAddress": "tcp://100.x.x.x:22000",
+  "storageType": "s3",
   "encryption": true,
   "folders": [
     {
@@ -263,7 +326,8 @@ The master config (`master-config.json`) defines all sync folders and lives on t
 | `version` | number | Config version (currently `1`) |
 | `relayDeviceId` | string | Syncthing Device ID of the EC2 relay |
 | `relayAddress` | string | Syncthing listen address of the relay |
-| `encryption` | boolean? | Enable relay-side encryption (default: `false`) |
+| `storageType` | `"ebs"` \| `"s3"`? | Relay storage backend (default: `"ebs"`) |
+| `encryption` | boolean? | Enable relay-side encryption (default: `false`, **required** when `storageType` is `"s3"`) |
 | `folders[].id` | string | Unique folder identifier |
 | `folders[].label` | string | Display name |
 | `folders[].description` | string? | Optional description |
@@ -271,11 +335,21 @@ The master config (`master-config.json`) defines all sync folders and lives on t
 
 ## Disaster Recovery
 
+### EBS mode
+
 | Scenario | Recovery | Client action |
 |---|---|---|
 | EBS corruption | Restore from daily snapshot | None |
 | EC2 instance lost | `cdk deploy` — certs restored from S3, same Device ID | None (auto-reconnect) |
-| S3 + snapshots lost | `cdk deploy` — new Device ID | `quietsync init --force` |
+| S3 (certs) + snapshots lost | `cdk deploy` — new Device ID | `quietsync init --force` |
+
+### S3 mode
+
+| Scenario | Recovery | Client action |
+|---|---|---|
+| EC2 instance lost | `cdk deploy` — certs restored from S3, data intact in S3 | None (auto-reconnect) |
+| S3 data bucket lost | Data lost; re-sync from client PCs | `quietsync sync` |
+| S3 (certs) bucket lost | `cdk deploy` — new Device ID, data bucket unaffected | `quietsync init --force` |
 
 ## Project Structure
 
