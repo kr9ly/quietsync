@@ -87,6 +87,53 @@ quietsync自体のコードは以下に限定されます:
 - Syncthing APIキーは `~/.config/quietsync/local-config.json` にユーザー専用のファイル権限で保存。
 - CLIは設定ファイルへのアトミック書き込みを行い、破損を防止。
 
+## ネットワーク通信
+
+quietsyncは開発者やいかなる第三者にも**データを送信しません**。各コンポーネントが通信するエンドポイントの完全なリストは以下の通りです:
+
+### CLI（あなたのPC上で実行）
+
+| 通信先 | 目的 | ソース |
+|---|---|---|
+| `localhost:8384` (Syncthing REST API) | フォルダ/デバイス設定の管理 | `cli/src/syncthing/client.ts` |
+
+CLIは**外部へのネットワークリクエストを一切行いません**。全ての通信はローカルのSyncthingインスタンスとの間で行われます。
+
+### Lambda（あなたのAWSアカウント内で実行）
+
+| 通信先 | 目的 | ソース |
+|---|---|---|
+| AWS Secrets Manager API | Tailscale OAuthクレデンシャルの読み取り | `lambda/rotate-auth-key/index.mjs` |
+| `api.tailscale.com` | OAuthトークン取得とauth key生成 | `lambda/rotate-auth-key/index.mjs` |
+| AWS SSM Parameter Store API | ローテーション済みauth keyの保存 | `lambda/rotate-auth-key/index.mjs` |
+
+### EC2ブートストラップ（インスタンス作成時に1回実行）
+
+| 通信先 | 目的 | ソース |
+|---|---|---|
+| EC2インスタンスメタデータ (`169.254.169.254`) | リージョンとインスタンスIDの取得 | `scripts/user-data.sh` |
+| Ubuntu APTリポジトリ | システムパッケージ | `scripts/user-data.sh` |
+| `tailscale.com/install.sh` | Tailscaleのインストール | `scripts/user-data.sh` |
+| `apt.syncthing.net` | Syncthingのインストール | `scripts/user-data.sh` |
+| AWS SSM Parameter Store API | Tailscale auth keyの読み取り | `scripts/user-data.sh` |
+| AWS S3 API | Syncthing証明書のバックアップ/復元 | `scripts/user-data.sh` |
+| Tailscaleコーディネーションサーバー | Tailscaleネットワークへの参加 | `scripts/user-data.sh` |
+
+### EC2ヘルスチェック（15分ごとに実行）
+
+| 通信先 | 目的 | ソース |
+|---|---|---|
+| EC2インスタンスメタデータ (`169.254.169.254`) | リージョンとインスタンスIDの取得 | `scripts/user-data.sh` |
+| AWS CloudWatch API | ヘルスメトリクスの送信 | `scripts/user-data.sh` |
+
+### CDKデプロイ（あなたのPC上で1回実行）
+
+| 通信先 | 目的 | ソース |
+|---|---|---|
+| AWS CloudFormation API | インフラのデプロイ/更新 | CDK標準動作 |
+
+このリストは、コードベース内の `fetch(`、`curl`、`aws ` コマンドを検索することで検証できます。
+
 ## 既知の制限事項
 
 - **Syncthing GUIの露出**: リレー上のSyncthing GUIはTailscale IP（`localhost` ではない）でリッスン。Tailscaleネットワーク上の任意のデバイスからアクセス可能。tailnetに信頼できないデバイスが含まれる場合は、Syncthing GUIの認証を追加することを推奨。

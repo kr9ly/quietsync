@@ -87,6 +87,53 @@ quietsync's own code is limited to:
 - The Syncthing API key is stored in `~/.config/quietsync/local-config.json` with user-only file permissions.
 - The CLI performs atomic writes to config files to prevent corruption.
 
+## Network Communications
+
+quietsync does **not** send any data to the developers or any third party. Below is the complete list of network endpoints that each component communicates with:
+
+### CLI (runs on your PC)
+
+| Destination | Purpose | Source |
+|---|---|---|
+| `localhost:8384` (Syncthing REST API) | Manage folder/device configuration | `cli/src/syncthing/client.ts` |
+
+The CLI makes **no external network requests**. All communication is with the local Syncthing instance.
+
+### Lambda (runs in your AWS account)
+
+| Destination | Purpose | Source |
+|---|---|---|
+| AWS Secrets Manager API | Read Tailscale OAuth credentials | `lambda/rotate-auth-key/index.mjs` |
+| `api.tailscale.com` | Obtain OAuth token and generate auth key | `lambda/rotate-auth-key/index.mjs` |
+| AWS SSM Parameter Store API | Store rotated auth key | `lambda/rotate-auth-key/index.mjs` |
+
+### EC2 bootstrap (runs once on instance creation)
+
+| Destination | Purpose | Source |
+|---|---|---|
+| EC2 Instance Metadata (`169.254.169.254`) | Get region and instance ID | `scripts/user-data.sh` |
+| Ubuntu APT repositories | System packages | `scripts/user-data.sh` |
+| `tailscale.com/install.sh` | Install Tailscale | `scripts/user-data.sh` |
+| `apt.syncthing.net` | Install Syncthing | `scripts/user-data.sh` |
+| AWS SSM Parameter Store API | Read Tailscale auth key | `scripts/user-data.sh` |
+| AWS S3 API | Backup/restore Syncthing certificates | `scripts/user-data.sh` |
+| Tailscale coordination server | Join Tailscale network | `scripts/user-data.sh` |
+
+### EC2 health check (runs every 15 minutes)
+
+| Destination | Purpose | Source |
+|---|---|---|
+| EC2 Instance Metadata (`169.254.169.254`) | Get region and instance ID | `scripts/user-data.sh` |
+| AWS CloudWatch API | Publish health metrics | `scripts/user-data.sh` |
+
+### CDK deploy (runs on your PC, one-time)
+
+| Destination | Purpose | Source |
+|---|---|---|
+| AWS CloudFormation API | Deploy/update infrastructure | Standard CDK behavior |
+
+You can verify this list by searching the codebase for `fetch(`, `curl`, and `aws ` commands.
+
 ## Known Limitations
 
 - **Syncthing GUI exposure**: The Syncthing GUI on the relay listens on the Tailscale IP (not `localhost`). Any device on your Tailscale network can access it. Consider adding Syncthing GUI authentication if your tailnet includes untrusted devices.

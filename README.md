@@ -39,6 +39,7 @@ quietsync bridges the gap between cloud sync services and self-hosted solutions:
 - **Health monitoring** — disk/memory/process checks every 15 min, CloudWatch Alarm, email alerts
 - **Conflict detection** — `quietsync conflicts` finds and lists Syncthing conflict files
 - **Tailscale auth key rotation** — Lambda rotates keys daily via OAuth, no static secrets
+- **No telemetry, no phone home** — quietsync sends no data to developers or third parties ([full network communication list](SECURITY.md#network-communications))
 
 ## Cost
 
@@ -181,6 +182,12 @@ quietsync/
 ├── cdk.json
 └── package.json
 ```
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for the full security model, trust boundaries, infrastructure details, and the complete list of network endpoints.
+
+To report a vulnerability, use the [Security tab](https://github.com/kr9ly/quietsync/security) — do not open a public issue.
 
 ## License
 

@@ -39,6 +39,7 @@ quietsyncは、クラウド同期サービスとセルフホストソリュー�
 - **ヘルスモニタリング** — ディスク/メモリ/プロセスを15分ごとにチェック、CloudWatch Alarm、メールアラート
 - **コンフリクト検出** — `quietsync conflicts` でSyncthingのコンフリクトファイルを一覧表示
 - **Tailscale auth keyローテーション** — LambdaがOAuth経由で毎日キーを更新、静的シークレット不要
+- **テレメトリなし、外部送信なし** — 開発者や第三者にデータを一切送信しない（[ネットワーク通信先の完全なリスト](SECURITY.ja.md#ネットワーク通信)）
 
 ## コスト
 
@@ -181,6 +182,12 @@ quietsync/
 ├── cdk.json
 └── package.json
 ```
+
+## セキュリティ
+
+セキュリティモデル、信頼境界、インフラの詳細、ネットワーク通信先の完全なリストについては [SECURITY.ja.md](SECURITY.ja.md) を参照してください。
+
+脆弱性を報告する場合は、公開Issueではなく [Security タブ](https://github.com/kr9ly/quietsync/security) を使用してください。
 
 ## ライセンス
 
