@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies (CDK)
+        run: npm ci
+
+      - name: Build CDK
+        run: npm run build
+
+      - name: Test CDK
+        run: npm test
+
+      - name: Install dependencies (CLI)
+        run: npm ci
+        working-directory: cli
+
+      - name: Build CLI
+        run: npm run build
+        working-directory: cli
+
+  security-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies (CDK)
+        run: npm ci
+
+      - name: Audit CDK dependencies
+        run: npm audit --omit=dev
+
+      - name: Install dependencies (CLI)
+        run: npm ci
+        working-directory: cli
+
+      - name: Audit CLI dependencies
+        run: npm audit --omit=dev
+        working-directory: cli
