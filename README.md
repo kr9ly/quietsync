@@ -2,6 +2,8 @@
 
 [日本語](README.ja.md)
 
+> **⚠️ This project is in early development and has not yet been validated through dogfooding by the author. Do not use in production.**
+
 Secure, self-hosted file sync across multiple machines — works even when they're never online at the same time.
 
 ```mermaid
