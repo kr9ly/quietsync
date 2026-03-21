@@ -1,0 +1,20 @@
+{
+  "name": "quietsync",
+  "version": "0.1.0",
+  "description": "Secure, self-hosted file sync across machines via Syncthing + Tailscale",
+  "type": "module",
+  "bin": {
+    "quietsync": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "dependencies": {
+    "commander": "^13.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "~5.7.0"
+  }
+}

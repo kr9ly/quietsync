@@ -1,0 +1,60 @@
+import { SyncthingClient } from "../syncthing/client.js";
+import { loadLocalConfig } from "../config/local.js";
+import { loadMasterConfig } from "../config/master.js";
+import { ensureDir } from "../helpers.js";
+
+export async function syncCommand(): Promise<void> {
+  const localConfig = await loadLocalConfig();
+  const masterConfig = await loadMasterConfig(localConfig.metaFolderPath);
+  const client = new SyncthingClient(
+    localConfig.syncthingUrl,
+    localConfig.syncthingApiKey
+  );
+
+  const stFolders = await client.getFolders();
+  const stFolderMap = new Map(stFolders.map((f) => [f.id, f]));
+  const masterMap = new Map(masterConfig.folders.map((f) => [f.id, f]));
+
+  let changes = 0;
+
+  for (const mapping of localConfig.mappings) {
+    const stFolder = stFolderMap.get(mapping.folderId);
+    const masterFolder = masterMap.get(mapping.folderId);
+
+    if (!masterFolder) {
+      console.log(
+        `Warning: "${mapping.folderId}" is in local config but not in master. Consider removing.`
+      );
+      continue;
+    }
+
+    if (!stFolder) {
+      // Syncthingに存在しない → 追加
+      await ensureDir(mapping.localPath);
+      await client.putFolder({
+        id: mapping.folderId,
+        label: masterFolder.label,
+        path: mapping.localPath,
+        devices: [{ deviceID: masterConfig.relayDeviceId }],
+        type: "sendreceive",
+        rescanIntervalS: 60,
+        fsWatcherEnabled: true,
+      });
+      console.log(`Added to Syncthing: ${mapping.folderId} → ${mapping.localPath}`);
+      changes++;
+    } else if (stFolder.path !== mapping.localPath) {
+      // パスが不一致 → 警告のみ
+      console.log(
+        `Warning: "${mapping.folderId}" path mismatch. Syncthing: ${stFolder.path}, Local config: ${mapping.localPath}`
+      );
+    } else {
+      // OK
+    }
+  }
+
+  if (changes === 0) {
+    console.log("All mappings are in sync with Syncthing.");
+  } else {
+    console.log(`\n${changes} folder(s) added to Syncthing.`);
+  }
+}

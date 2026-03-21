@@ -1,0 +1,18 @@
+# Compiled output
+*.js
+*.d.ts
+*.js.map
+!jest.config.js
+
+# CDK
+.cdk.staging
+cdk.out
+
+# Dependencies
+node_modules
+
+# CLI build
+cli/dist
+
+# Lambda (.mjs files are source, not compiled)
+!lambda/**/*.mjs

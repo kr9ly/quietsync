@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+import { Command } from "commander";
+import { initCommand } from "./commands/init.js";
+import { statusCommand } from "./commands/status.js";
+import { addCommand } from "./commands/add.js";
+import { removeCommand } from "./commands/remove.js";
+import { syncCommand } from "./commands/sync.js";
+import { conflictsCommand } from "./commands/conflicts.js";
+import { CliError } from "./errors.js";
+import { DEFAULT_SYNCTHING_URL } from "./config/constants.js";
+
+const program = new Command();
+
+program
+  .name("quietsync")
+  .description("Manage Syncthing folder synchronization across machines")
+  .version("0.1.0");
+
+program
+  .command("init")
+  .description("Initialize quietsync on this machine")
+  .argument("<relay-device-id>", "Syncthing device ID of the EC2 relay")
+  .option("--api-key <key>", "Syncthing API key (auto-detected by default)")
+  .option("--url <url>", "Syncthing URL", DEFAULT_SYNCTHING_URL)
+  .option("--relay-address <addr>", "Relay Syncthing address (tcp://ip:port)")
+  .option("--force", "Reinitialize even if already configured", false)
+  .action(initCommand);
+
+program
+  .command("status")
+  .description("Show sync status of all folders")
+  .action(statusCommand);
+
+program
+  .command("add")
+  .description("Add a folder mapping")
+  .argument("<folder-id>", "Folder ID from master config")
+  .argument("<local-path>", "Local directory path")
+  .option("--force", "Overwrite existing mapping", false)
+  .action(addCommand);
+
+program
+  .command("remove")
+  .description("Remove a folder mapping")
+  .argument("<folder-id>", "Folder ID to remove")
+  .option("--force", "Remove even if not in local config", false)
+  .action(removeCommand);
+
+program
+  .command("sync")
+  .description("Reconcile all mappings with Syncthing configuration")
+  .action(syncCommand);
+
+program
+  .command("conflicts")
+  .description("List all sync conflict files across mapped folders")
+  .action(conflictsCommand);
+
+program.parseAsync().catch((err: unknown) => {
+  if (err instanceof CliError) {
+    console.error(`Error: ${err.message}`);
+    process.exit(err.exitCode);
+  }
+  console.error("Unexpected error:", err);
+  process.exit(1);
+});

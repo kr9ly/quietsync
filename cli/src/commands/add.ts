@@ -1,0 +1,83 @@
+import { SyncthingClient } from "../syncthing/client.js";
+import { loadLocalConfig, addMapping } from "../config/local.js";
+import { loadMasterConfig } from "../config/master.js";
+import { CliError, FolderConflictError } from "../errors.js";
+import { resolveAbsolutePath, ensureDir } from "../helpers.js";
+
+interface AddOptions {
+  force: boolean;
+}
+
+export async function addCommand(
+  folderId: string,
+  localPath: string,
+  opts: AddOptions
+): Promise<void> {
+  const localConfig = await loadLocalConfig();
+  const masterConfig = await loadMasterConfig(localConfig.metaFolderPath);
+  const client = new SyncthingClient(
+    localConfig.syncthingUrl,
+    localConfig.syncthingApiKey
+  );
+
+  // マスターに存在するか確認
+  const masterFolder = masterConfig.folders.find((f) => f.id === folderId);
+  if (!masterFolder) {
+    throw new CliError(
+      `Folder "${folderId}" not found in master config. Available: ${masterConfig.folders.map((f) => f.id).join(", ")}`
+    );
+  }
+
+  // パスを正規化
+  const absPath = resolveAbsolutePath(localPath);
+
+  // 既存マッピングの確認
+  const existingMapping = localConfig.mappings.find(
+    (m) => m.folderId === folderId
+  );
+  if (existingMapping && !opts.force) {
+    throw new CliError(
+      `Folder "${folderId}" already mapped to "${existingMapping.localPath}". Use --force to overwrite.`
+    );
+  }
+
+  // Syncthingでの競合確認
+  const existingFolder = await client.getFolder(folderId);
+  if (existingFolder && existingFolder.path !== absPath && !opts.force) {
+    throw new FolderConflictError(folderId, existingFolder.path, absPath);
+  }
+
+  // ローカルディレクトリを作成
+  await ensureDir(absPath);
+
+  // .stignore を配置
+  if (masterFolder.stignore && masterFolder.stignore.length > 0) {
+    const { writeFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const stignorePath = join(absPath, ".stignore");
+    try {
+      await writeFile(stignorePath, masterFolder.stignore.join("\n") + "\n", {
+        flag: "wx", // 既存の場合は上書きしない
+      });
+    } catch {
+      // 既に存在する場合はスキップ
+    }
+  }
+
+  // Syncthingにフォルダを追加/更新
+  await client.putFolder({
+    id: folderId,
+    label: masterFolder.label,
+    path: absPath,
+    devices: [{ deviceID: masterConfig.relayDeviceId }],
+    type: "sendreceive",
+    rescanIntervalS: 60,
+    fsWatcherEnabled: true,
+  });
+
+  // ローカル設定を更新
+  await addMapping(folderId, absPath);
+
+  console.log(`Added: ${folderId} → ${absPath}`);
+  console.log("Syncthing will begin syncing shortly.");
+}

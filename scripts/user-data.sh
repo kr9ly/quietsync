@@ -1,0 +1,224 @@
+#!/bin/bash
+set -euo pipefail
+
+LOG_FILE="/var/log/quietsync-relay-setup.log"
+exec > >(tee -a "$LOG_FILE") 2>&1
+echo "=== Setup started at $(date) ==="
+
+# CERT_BUCKET is injected by CDK UserData
+: "${CERT_BUCKET:?CERT_BUCKET must be set}"
+
+# --- System update ---
+apt-get update -y
+apt-get upgrade -y
+
+# --- Install AWS CLI (for SSM Parameter Store / S3) ---
+apt-get install -y awscli jq
+
+# --- Get region from instance metadata (IMDSv2) ---
+TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+REGION=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/region)
+
+# --- Install Tailscale ---
+curl -fsSL https://tailscale.com/install.sh | sh
+
+# Retrieve auth key from SSM Parameter Store
+TAILSCALE_AUTH_KEY=$(aws ssm get-parameter \
+  --name "/quietsync/tailscale-auth-key" \
+  --with-decryption \
+  --region "$REGION" \
+  --query "Parameter.Value" \
+  --output text)
+
+# Start Tailscale with auth key
+systemctl enable --now tailscaled
+tailscale up --authkey="$TAILSCALE_AUTH_KEY" --hostname="quietsync-relay"
+
+# --- Install Syncthing ---
+curl -fsSL https://syncthing.net/release-key.gpg | gpg --dearmor -o /usr/share/keyrings/syncthing-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/syncthing-archive-keyring.gpg] https://apt.syncthing.net/ syncthing stable" \
+  > /etc/apt/sources.list.d/syncthing.list
+apt-get update -y
+apt-get install -y syncthing
+
+# --- Create syncthing user ---
+useradd -m -s /bin/bash syncthing || true  # already exists on re-provision
+
+# --- Syncthing data directory ---
+SYNC_DATA_DIR="/home/syncthing/sync-data"
+mkdir -p "$SYNC_DATA_DIR"
+
+# --- Syncthing certificate restore/generate ---
+SYNCTHING_STATE_DIR="/home/syncthing/.local/state/syncthing"
+mkdir -p "$SYNCTHING_STATE_DIR"
+
+CERT_RESTORED=false
+# Try to restore certificates from S3 (preserves Device ID)
+if aws s3 cp "s3://${CERT_BUCKET}/syncthing/cert.pem" "${SYNCTHING_STATE_DIR}/cert.pem" --region "$REGION" 2>/dev/null \
+   && aws s3 cp "s3://${CERT_BUCKET}/syncthing/key.pem" "${SYNCTHING_STATE_DIR}/key.pem" --region "$REGION" 2>/dev/null; then
+  echo "Certificates restored from S3. Device ID will be preserved."
+  CERT_RESTORED=true
+else
+  echo "No existing certificates in S3. Will generate new ones."
+fi
+
+chown -R syncthing:syncthing /home/syncthing
+
+# Generate config (uses existing certs if restored, generates new ones if not)
+su - syncthing -c "syncthing generate"
+
+# If certs were newly generated, back them up to S3
+if [ "$CERT_RESTORED" = false ]; then
+  echo "Backing up new certificates to S3..."
+  aws s3 cp "${SYNCTHING_STATE_DIR}/cert.pem" "s3://${CERT_BUCKET}/syncthing/cert.pem" --region "$REGION"
+  aws s3 cp "${SYNCTHING_STATE_DIR}/key.pem" "s3://${CERT_BUCKET}/syncthing/key.pem" --region "$REGION"
+  echo "Certificates backed up to S3."
+fi
+
+# Log the Device ID for reference
+DEVICE_ID=$(su - syncthing -c "syncthing --device-id")
+echo "Syncthing Device ID: $DEVICE_ID"
+
+# --- Configure Syncthing to listen only on Tailscale interface ---
+SYNCTHING_CONFIG="${SYNCTHING_STATE_DIR}/config.xml"
+
+sleep 2
+
+TAILSCALE_IP=$(tailscale ip -4)
+sed -i "s|<address>127.0.0.1:8384</address>|<address>${TAILSCALE_IP}:8384</address>|" "$SYNCTHING_CONFIG"
+sed -i "s|<listenAddress>default</listenAddress>|<listenAddress>tcp://${TAILSCALE_IP}:22000</listenAddress>|" "$SYNCTHING_CONFIG"
+
+# Disable global discovery and relaying (Tailscale handles connectivity)
+sed -i 's|<globalAnnounceEnabled>true</globalAnnounceEnabled>|<globalAnnounceEnabled>false</globalAnnounceEnabled>|' "$SYNCTHING_CONFIG"
+sed -i 's|<relaysEnabled>true</relaysEnabled>|<relaysEnabled>false</relaysEnabled>|' "$SYNCTHING_CONFIG"
+sed -i 's|<natEnabled>true</natEnabled>|<natEnabled>false</natEnabled>|' "$SYNCTHING_CONFIG"
+
+chown syncthing:syncthing "$SYNCTHING_CONFIG"
+
+# --- Create systemd service for Syncthing ---
+cat > /etc/systemd/system/syncthing.service << 'UNIT'
+[Unit]
+Description=Syncthing - File Synchronization
+Documentation=man:syncthing(1)
+After=network.target tailscaled.service
+Wants=tailscaled.service
+
+[Service]
+User=syncthing
+Group=syncthing
+ExecStart=/usr/bin/syncthing serve --no-browser --no-restart
+Restart=on-failure
+RestartSec=10
+SuccessExitStatus=3 4
+RestartForceExitStatus=3 4
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=false
+ReadWritePaths=/home/syncthing
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now syncthing
+
+# --- Health check (systemd timer, 15分ごと) ---
+install -m 755 /dev/stdin /usr/local/bin/quietsync-relay-health-check << 'HEALTHSCRIPT'
+#!/bin/bash
+set -uo pipefail
+
+TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
+REGION=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/region)
+INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+
+HEALTHY=1
+ISSUES=""
+
+# Check 1: ディスク使用率
+DISK_USAGE=$(df / --output=pcent | tail -1 | tr -d ' %')
+if [ "$DISK_USAGE" -gt 85 ]; then
+  HEALTHY=0
+  ISSUES="${ISSUES}disk=${DISK_USAGE}% "
+fi
+
+# Check 2: メモリ使用率
+MEM_TOTAL=$(grep MemTotal /proc/meminfo | awk '{print $2}')
+MEM_AVAIL=$(grep MemAvailable /proc/meminfo | awk '{print $2}')
+MEM_USAGE=$(( (MEM_TOTAL - MEM_AVAIL) * 100 / MEM_TOTAL ))
+if [ "$MEM_USAGE" -gt 85 ]; then
+  HEALTHY=0
+  ISSUES="${ISSUES}memory=${MEM_USAGE}% "
+fi
+
+# Check 3: Syncthing プロセス
+if ! systemctl is-active --quiet syncthing; then
+  HEALTHY=0
+  ISSUES="${ISSUES}syncthing=down "
+fi
+
+# Check 4: Tailscale 接続
+if ! tailscale status --json 2>/dev/null | grep -q '"BackendState":"Running"'; then
+  HEALTHY=0
+  ISSUES="${ISSUES}tailscale=disconnected "
+fi
+
+# メトリクス送信
+aws cloudwatch put-metric-data \
+  --namespace "QuietSync" \
+  --metric-name "RelayHealthy" \
+  --value "$HEALTHY" \
+  --unit "None" \
+  --dimensions "InstanceId=${INSTANCE_ID}" \
+  --region "$REGION"
+
+aws cloudwatch put-metric-data \
+  --namespace "QuietSync" \
+  --metric-data "[
+    {\"MetricName\":\"DiskUsagePercent\",\"Value\":${DISK_USAGE},\"Unit\":\"Percent\",\"Dimensions\":[{\"Name\":\"InstanceId\",\"Value\":\"${INSTANCE_ID}\"}]},
+    {\"MetricName\":\"MemoryUsagePercent\",\"Value\":${MEM_USAGE},\"Unit\":\"Percent\",\"Dimensions\":[{\"Name\":\"InstanceId\",\"Value\":\"${INSTANCE_ID}\"}]}
+  ]" \
+  --region "$REGION"
+
+if [ "$HEALTHY" -eq 0 ]; then
+  echo "UNHEALTHY: ${ISSUES}" | logger -t quietsync-relay-health
+else
+  echo "HEALTHY: disk=${DISK_USAGE}% mem=${MEM_USAGE}%" | logger -t quietsync-relay-health
+fi
+HEALTHSCRIPT
+
+cat > /etc/systemd/system/quietsync-relay-health.service << 'UNIT'
+[Unit]
+Description=Sync Relay Health Check
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/quietsync-relay-health-check
+UNIT
+
+cat > /etc/systemd/system/quietsync-relay-health.timer << 'UNIT'
+[Unit]
+Description=Run health check every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now quietsync-relay-health.timer
+
+echo "=== Setup completed at $(date) ==="
+echo "Tailscale IP: $TAILSCALE_IP"
+echo "Syncthing Device ID: $DEVICE_ID"
+echo "Syncthing GUI: http://${TAILSCALE_IP}:8384"
