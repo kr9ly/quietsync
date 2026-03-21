@@ -297,6 +297,21 @@ UNIT
 systemctl daemon-reload
 systemctl enable --now quietsync-relay-health.timer
 
+# --- Publish relay info to SSM Parameter Store ---
+aws ssm put-parameter \
+  --name "/quietsync/relay-device-id" \
+  --value "$DEVICE_ID" \
+  --type "String" \
+  --overwrite \
+  --region "$REGION"
+
+aws ssm put-parameter \
+  --name "/quietsync/relay-address" \
+  --value "tcp://${TAILSCALE_IP}:22000" \
+  --type "String" \
+  --overwrite \
+  --region "$REGION"
+
 echo "=== Setup completed at $(date) ==="
 echo "Tailscale IP: $TAILSCALE_IP"
 echo "Syncthing Device ID: $DEVICE_ID"

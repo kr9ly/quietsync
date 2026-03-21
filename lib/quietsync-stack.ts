@@ -171,6 +171,16 @@ export class QuietSyncStack extends cdk.Stack {
     if (dataBucket) {
       dataBucket.grantReadWrite(role);
     }
+    // リレー情報（Device ID, Tailscale IP）をSSMに書き込む権限
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ["ssm:PutParameter"],
+        resources: [
+          `arn:aws:ssm:${this.region}:${this.account}:parameter/quietsync/relay-device-id`,
+          `arn:aws:ssm:${this.region}:${this.account}:parameter/quietsync/relay-address`,
+        ],
+      })
+    );
     role.addToPolicy(
       new iam.PolicyStatement({
         actions: ["cloudwatch:PutMetricData"],

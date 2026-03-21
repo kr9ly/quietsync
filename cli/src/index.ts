@@ -10,6 +10,7 @@ import {
   masterConfigInitCommand,
   masterConfigAddFolderCommand,
 } from "./commands/master-config.js";
+import { relayInfoCommand } from "./commands/relay-info.js";
 import { CliError } from "./errors.js";
 import { DEFAULT_SYNCTHING_URL } from "./config/constants.js";
 
@@ -88,6 +89,13 @@ masterConfig
     "Comma-separated .stignore patterns (e.g. node_modules,dist,.git)"
   )
   .action(masterConfigAddFolderCommand);
+
+program
+  .command("relay-info")
+  .description("Get relay Device ID and address from AWS SSM")
+  .option("--profile <profile>", "AWS profile name")
+  .option("--region <region>", "AWS region")
+  .action(relayInfoCommand);
 
 program.parseAsync().catch((err: unknown) => {
   if (err instanceof CliError) {
