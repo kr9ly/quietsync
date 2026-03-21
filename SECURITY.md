@@ -109,7 +109,7 @@ The CLI makes **no external network requests**. All communication is with the lo
 |---|---|---|
 | EC2 Instance Metadata (`169.254.169.254`) | Get region and instance ID | `scripts/user-data.sh` |
 | Ubuntu APT repositories | System packages | `scripts/user-data.sh` |
-| `tailscale.com/install.sh` | Install Tailscale | `scripts/user-data.sh` |
+| `pkgs.tailscale.com` (APT repository) | Install Tailscale | `scripts/user-data.sh` |
 | `apt.syncthing.net` | Install Syncthing | `scripts/user-data.sh` |
 | AWS SSM Parameter Store API | Read Tailscale auth key | `scripts/user-data.sh` |
 | AWS S3 API | Backup/restore Syncthing certificates | `scripts/user-data.sh` |

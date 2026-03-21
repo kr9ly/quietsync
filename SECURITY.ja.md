@@ -109,7 +109,7 @@ CLIは**外部へのネットワークリクエストを一切行いません**�
 |---|---|---|
 | EC2インスタンスメタデータ (`169.254.169.254`) | リージョンとインスタンスIDの取得 | `scripts/user-data.sh` |
 | Ubuntu APTリポジトリ | システムパッケージ | `scripts/user-data.sh` |
-| `tailscale.com/install.sh` | Tailscaleのインストール | `scripts/user-data.sh` |
+| `pkgs.tailscale.com` (APTリポジトリ) | Tailscaleのインストール | `scripts/user-data.sh` |
 | `apt.syncthing.net` | Syncthingのインストール | `scripts/user-data.sh` |
 | AWS SSM Parameter Store API | Tailscale auth keyの読み取り | `scripts/user-data.sh` |
 | AWS S3 API | Syncthing証明書のバックアップ/復元 | `scripts/user-data.sh` |
