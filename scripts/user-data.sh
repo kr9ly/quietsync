@@ -141,9 +141,6 @@ TAILSCALE_IP=$(tailscale ip -4)
 sed -i "s|<address>127.0.0.1:8384</address>|<address>${TAILSCALE_IP}:8384</address>|" "$SYNCTHING_CONFIG"
 sed -i "s|<listenAddress>default</listenAddress>|<listenAddress>tcp://${TAILSCALE_IP}:22000</listenAddress>|" "$SYNCTHING_CONFIG"
 
-# Set default folder path for auto-accept
-sed -i "s|<defaultFolderPath>~</defaultFolderPath>|<defaultFolderPath>${SYNC_DATA_DIR}</defaultFolderPath>|" "$SYNCTHING_CONFIG"
-
 # Disable global discovery and relaying (Tailscale handles connectivity)
 sed -i 's|<globalAnnounceEnabled>true</globalAnnounceEnabled>|<globalAnnounceEnabled>false</globalAnnounceEnabled>|' "$SYNCTHING_CONFIG"
 sed -i 's|<relaysEnabled>true</relaysEnabled>|<relaysEnabled>false</relaysEnabled>|' "$SYNCTHING_CONFIG"
@@ -196,6 +193,21 @@ DROPIN
 fi
 
 systemctl enable --now syncthing
+
+# Wait for Syncthing API to be ready, then set default folder path for auto-accept
+SYNCTHING_API_KEY=$(grep -oP '<apikey>\K[^<]+' "$SYNCTHING_CONFIG")
+for i in $(seq 1 30); do
+  if curl -sf -H "X-API-Key: $SYNCTHING_API_KEY" "http://${TAILSCALE_IP}:8384/rest/system/status" >/dev/null 2>&1; then
+    curl -s -X PATCH \
+      -H "X-API-Key: $SYNCTHING_API_KEY" \
+      -H "Content-Type: application/json" \
+      -d "{\"path\": \"${SYNC_DATA_DIR}\"}" \
+      "http://${TAILSCALE_IP}:8384/rest/config/defaults/folder"
+    echo "Default folder path set to ${SYNC_DATA_DIR}"
+    break
+  fi
+  sleep 2
+done
 
 # --- Health check (systemd timer, 15分ごと) ---
 install -m 755 /dev/stdin /usr/local/bin/quietsync-relay-health-check << 'HEALTHSCRIPT'
