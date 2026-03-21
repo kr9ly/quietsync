@@ -1,0 +1,5 @@
+# Security-sensitive files require owner approval
+.github/                    @kr9ly
+lambda/                     @kr9ly
+scripts/                    @kr9ly
+lib/quietsync-stack.ts      @kr9ly
