@@ -298,6 +298,8 @@ systemctl daemon-reload
 systemctl enable --now quietsync-relay-health.timer
 
 # --- Publish relay info to SSM Parameter Store ---
+SYNCTHING_API_KEY=$(grep -oP '<apikey>\K[^<]+' "$SYNCTHING_CONFIG")
+
 aws ssm put-parameter \
   --name "/quietsync/relay-device-id" \
   --value "$DEVICE_ID" \
@@ -309,6 +311,13 @@ aws ssm put-parameter \
   --name "/quietsync/relay-address" \
   --value "tcp://${TAILSCALE_IP}:22000" \
   --type "String" \
+  --overwrite \
+  --region "$REGION"
+
+aws ssm put-parameter \
+  --name "/quietsync/relay-syncthing-api-key" \
+  --value "$SYNCTHING_API_KEY" \
+  --type "SecureString" \
   --overwrite \
   --region "$REGION"
 

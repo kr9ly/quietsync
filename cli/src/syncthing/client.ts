@@ -19,6 +19,7 @@ export interface SyncthingDeviceConfig {
   deviceID: string;
   name?: string;
   addresses: string[];
+  autoAcceptFolders?: boolean;
 }
 
 export class SyncthingClient {

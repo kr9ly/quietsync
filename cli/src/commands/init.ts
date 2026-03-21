@@ -18,6 +18,35 @@ interface InitOptions {
   force: boolean;
   relayAddress?: string;
   encryptionPassword?: string;
+  awsProfile?: string;
+  awsRegion?: string;
+}
+
+async function fetchRelayApiKey(
+  profile?: string,
+  region?: string
+): Promise<string | null> {
+  try {
+    const { SSMClient, GetParameterCommand } = await import(
+      "@aws-sdk/client-ssm"
+    );
+    const { fromIni } = await import("@aws-sdk/credential-providers");
+
+    const clientConfig: Record<string, unknown> = {};
+    if (region) clientConfig.region = region;
+    if (profile) clientConfig.credentials = fromIni({ profile });
+
+    const client = new SSMClient(clientConfig);
+    const resp = await client.send(
+      new GetParameterCommand({
+        Name: "/quietsync/relay-syncthing-api-key",
+        WithDecryption: true,
+      })
+    );
+    return resp.Parameter?.Value ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function initCommand(
@@ -52,7 +81,13 @@ export async function initCommand(
   await client.getSystemStatus();
   console.log("Connected to Syncthing.");
 
-  // Relay デバイスを追加
+  // このPCのDevice IDを取得
+  const localStatus = (await client.getSystemStatus()) as {
+    myID?: string;
+  };
+  const localDeviceId = localStatus.myID;
+
+  // Relay デバイスをローカルSyncthingに追加
   const relayAddress = opts.relayAddress ?? `tcp://${relayDeviceId}:22000`;
   const devices = await client.getDevices();
   const relayExists = devices.some((d) => d.deviceID === relayDeviceId);
@@ -65,6 +100,47 @@ export async function initCommand(
     console.log(`Relay device added: ${relayDeviceId}`);
   } else {
     console.log("Relay device already configured.");
+  }
+
+  // リレー側にこのPCを登録（auto-accept有効）
+  if (localDeviceId) {
+    console.log("Registering this device on the relay...");
+    const relayApiKey = await fetchRelayApiKey(
+      opts.awsProfile,
+      opts.awsRegion
+    );
+
+    if (relayApiKey) {
+      const relayTailscaleIp = relayAddress
+        .replace("tcp://", "")
+        .replace(/:.*$/, "");
+      const relayClient = new SyncthingClient(
+        `http://${relayTailscaleIp}:8384`,
+        relayApiKey
+      );
+
+      try {
+        const hostname = (await import("node:os")).hostname();
+        await relayClient.putDevice({
+          deviceID: localDeviceId,
+          name: hostname,
+          addresses: ["dynamic"],
+          autoAcceptFolders: true,
+        });
+        console.log(`This device registered on relay (auto-accept enabled).`);
+      } catch (err) {
+        console.log(
+          `Warning: Could not register on relay. You may need to accept this device manually on the relay's Syncthing GUI.`
+        );
+      }
+    } else {
+      console.log(
+        "Relay API key not found in SSM. Skipping relay device registration."
+      );
+      console.log(
+        "  Pass --aws-profile and --aws-region if your AWS credentials are not default."
+      );
+    }
   }
 
   // メタフォルダのセットアップ

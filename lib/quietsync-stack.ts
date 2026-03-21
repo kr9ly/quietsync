@@ -178,6 +178,7 @@ export class QuietSyncStack extends cdk.Stack {
         resources: [
           `arn:aws:ssm:${this.region}:${this.account}:parameter/quietsync/relay-device-id`,
           `arn:aws:ssm:${this.region}:${this.account}:parameter/quietsync/relay-address`,
+          `arn:aws:ssm:${this.region}:${this.account}:parameter/quietsync/relay-syncthing-api-key`,
         ],
       })
     );

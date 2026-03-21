@@ -32,6 +32,8 @@ program
     "--encryption-password <password>",
     "Password for relay-side encryption (stored locally only)"
   )
+  .option("--aws-profile <profile>", "AWS profile for relay registration")
+  .option("--aws-region <region>", "AWS region for relay registration")
   .option("--force", "Reinitialize even if already configured", false)
   .action(initCommand);
 
