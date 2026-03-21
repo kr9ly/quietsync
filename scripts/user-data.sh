@@ -19,8 +19,11 @@ apt-get install -y awscli jq
 TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
 REGION=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/region)
 
-# --- Install Tailscale ---
-curl -fsSL https://tailscale.com/install.sh | sh
+# --- Install Tailscale (APT repository with GPG signature verification) ---
+curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg | tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
+curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.tailscale-keyring.list | tee /etc/apt/sources.list.d/tailscale.list >/dev/null
+apt-get update -y
+apt-get install -y tailscale
 
 # Retrieve auth key from SSM Parameter Store
 TAILSCALE_AUTH_KEY=$(aws ssm get-parameter \
