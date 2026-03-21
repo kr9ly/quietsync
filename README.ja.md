@@ -1,5 +1,7 @@
 # quietsync
 
+[![CI](https://github.com/kr9ly/quietsync/actions/workflows/ci.yml/badge.svg)](https://github.com/kr9ly/quietsync/actions/workflows/ci.yml)
+
 [English](README.md)
 
 > **⚠️ このプロジェクトは開発初期段階であり、作者によるドッグフーディングがまだ完了していません。プロダクション環境での使用は避けてください。**

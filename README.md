@@ -1,5 +1,7 @@
 # quietsync
 
+[![CI](https://github.com/kr9ly/quietsync/actions/workflows/ci.yml/badge.svg)](https://github.com/kr9ly/quietsync/actions/workflows/ci.yml)
+
 [日本語](README.ja.md)
 
 > **⚠️ This project is in early development and has not yet been validated through dogfooding by the author. Do not use in production.**
