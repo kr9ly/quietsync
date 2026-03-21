@@ -125,4 +125,5 @@ export async function connectCommand(opts: ConnectOptions): Promise<void> {
   console.log(
     `\nThe master config will sync shortly. Run \`quietsync status\` to see available folders.`
   );
+  console.log(`\nTip: Add "quietsync start" to your .bashrc for automatic startup.`);
 }

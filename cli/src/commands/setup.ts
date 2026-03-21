@@ -132,9 +132,10 @@ export async function setupCommand(opts: SetupOptions): Promise<void> {
   console.log(`\nSetup complete!`);
   console.log(`  Local config: ${LOCAL_CONFIG_PATH}`);
   console.log(`  Meta folder:  ${DEFAULT_META_PATH}`);
-  console.log(
-    `\nNext steps:\n  quietsync attach <folder-id> <local-path> --stignore "node_modules,.git"`
-  );
+  console.log(`\nNext steps:`);
+  console.log(`  1. quietsync start`);
+  console.log(`  2. quietsync attach <folder-id> <local-path> --stignore "node_modules,.git"`);
+  console.log(`\nTip: Add "quietsync start" to your .bashrc for automatic startup.`);
 }
 
 async function registerOnRelay(

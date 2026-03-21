@@ -7,6 +7,8 @@ import { attachCommand } from "./commands/add.js";
 import { detachCommand } from "./commands/remove.js";
 import { recoverCommand } from "./commands/sync.js";
 import { conflictsCommand } from "./commands/conflicts.js";
+import { startCommand } from "./commands/start.js";
+import { stopCommand } from "./commands/stop.js";
 import { CliError } from "./errors.js";
 import { DEFAULT_SYNCTHING_URL } from "./config/constants.js";
 
@@ -88,6 +90,15 @@ program
   .description("List all sync conflict files across mapped folders")
   .action(conflictsCommand);
 
+program
+  .command("start")
+  .description("Start Syncthing in the background (idempotent, safe for .bashrc)")
+  .action(startCommand);
+
+program
+  .command("stop")
+  .description("Stop the Syncthing instance started by quietsync")
+  .action(stopCommand);
 
 program.parseAsync().catch((err: unknown) => {
   if (err instanceof CliError) {
