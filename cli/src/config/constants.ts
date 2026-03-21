@@ -10,3 +10,5 @@ export const MASTER_CONFIG_FILENAME = "master-config.json";
 export const CONFIG_VERSION = 1;
 export const PID_FILE_PATH = path.join(CONFIG_DIR, "syncthing.pid");
 export const LOG_FILE_PATH = path.join(CONFIG_DIR, "syncthing.log");
+export const MONITOR_PID_FILE_PATH = path.join(CONFIG_DIR, "monitor.pid");
+export const MONITOR_LOG_FILE_PATH = path.join(CONFIG_DIR, "monitor.log");
