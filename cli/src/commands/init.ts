@@ -17,6 +17,7 @@ interface InitOptions {
   url: string;
   force: boolean;
   relayAddress?: string;
+  encryptionPassword?: string;
 }
 
 export async function initCommand(
@@ -92,6 +93,9 @@ export async function initCommand(
     syncthingApiKey: apiKey,
     syncthingUrl,
     metaFolderPath,
+    ...(opts.encryptionPassword
+      ? { encryptionPassword: opts.encryptionPassword }
+      : {}),
     mappings: [],
   };
   await saveLocalConfig(localConfig);

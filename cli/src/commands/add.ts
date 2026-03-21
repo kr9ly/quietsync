@@ -1,10 +1,15 @@
 import { SyncthingClient } from "../syncthing/client.js";
-import { loadLocalConfig, addMapping } from "../config/local.js";
+import {
+  loadLocalConfig,
+  addMapping,
+  saveLocalConfig,
+} from "../config/local.js";
 import { loadMasterConfig } from "../config/master.js";
 import { CliError, FolderConflictError } from "../errors.js";
-import { resolveAbsolutePath, ensureDir } from "../helpers.js";
+import { resolveAbsolutePath, ensureDir, promptPassword } from "../helpers.js";
 
 interface AddOptions {
+  encryptionPassword?: string;
   force: boolean;
 }
 
@@ -64,12 +69,42 @@ export async function addCommand(
     }
   }
 
+  // 暗号化パスワードの解決
+  let encryptionPassword: string | undefined;
+  if (masterConfig.encryption) {
+    encryptionPassword =
+      opts.encryptionPassword ??
+      localConfig.encryptionPassword;
+
+    if (!encryptionPassword) {
+      encryptionPassword = await promptPassword(
+        "Encryption is enabled. Enter password: "
+      );
+      if (!encryptionPassword) {
+        throw new CliError("Encryption password is required when encryption is enabled.");
+      }
+    }
+
+    // パスワードをローカル設定に保存（未設定の場合）
+    if (!localConfig.encryptionPassword) {
+      localConfig.encryptionPassword = encryptionPassword;
+      await saveLocalConfig(localConfig);
+    }
+  }
+
   // Syncthingにフォルダを追加/更新
+  const relayDevice: { deviceID: string; encryptionPassword?: string } = {
+    deviceID: masterConfig.relayDeviceId,
+  };
+  if (encryptionPassword) {
+    relayDevice.encryptionPassword = encryptionPassword;
+  }
+
   await client.putFolder({
     id: folderId,
     label: masterFolder.label,
     path: absPath,
-    devices: [{ deviceID: masterConfig.relayDeviceId }],
+    devices: [relayDevice],
     type: "sendreceive",
     rescanIntervalS: 60,
     fsWatcherEnabled: true,

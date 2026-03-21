@@ -3,6 +3,7 @@ export interface MasterConfig {
   version: number;
   relayDeviceId: string;
   relayAddress: string; // e.g. "tcp://100.x.x.x:22000"
+  encryption?: boolean; // true = リレー上のファイルを暗号化（Syncthing Untrusted Device）
   folders: MasterFolder[];
 }
 
@@ -19,6 +20,7 @@ export interface LocalConfig {
   syncthingApiKey: string;
   syncthingUrl: string;
   metaFolderPath: string;
+  encryptionPassword?: string; // リレー暗号化パスワード（全フォルダ共通）
   mappings: FolderMapping[];
 }
 

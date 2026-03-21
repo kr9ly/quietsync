@@ -37,6 +37,7 @@ quietsyncは、クラウド同期サービスとセルフホストソリュー�
 
 - **非同期同期** — EC2リレーが常にデータを保持し、次にオンラインになったマシンが取得可能
 - **ゼロトラストネットワーキング** — Tailscale (WireGuard) + Syncthing (TLS) の二重暗号化、公開ポートなし
+- **リレー側暗号化（検閲耐性）** — Syncthingの Untrusted Device 機能によるオプションのエンドツーエンド暗号化。リレーは暗号化されたデータのみを保存し、AWSレベルの検閲や法的開示要請からデータを保護
 - **Infrastructure as Code** — AWSスタック全体をCDKで管理（`npx cdk deploy`）
 - **宣言的フォルダ管理** — マスター設定でフォルダを定義、各PCがローカルパスにマッピング
 - **自己修復** — Syncthing証明書をS3にバックアップ（再構築してもDevice IDを維持）、EBSの日次スナップショット
@@ -113,6 +114,12 @@ cd cli && npm install && npm run build && npm link
 quietsync init <RELAY-DEVICE-ID> --relay-address tcp://100.x.x.x:22000
 ```
 
+マスター設定でリレー側暗号化が有効な場合、初期化時にパスワードを設定:
+```bash
+quietsync init <RELAY-DEVICE-ID> --relay-address tcp://100.x.x.x:22000 \
+  --encryption-password "your-secret-password"
+```
+
 ### 4. フォルダの追加
 
 メタフォルダが同期されたら（`quietsync status` で確認）:
@@ -129,6 +136,74 @@ quietsync add my-project ~/projects/my-project
 # PC-B: quietsync add my-project ~/work/my-project
 ```
 
+暗号化が有効でパスワード未設定の場合、対話的に入力を求められます。明示的に渡すこともできます:
+```bash
+quietsync add my-project ~/projects/my-project --encryption-password "your-secret-password"
+```
+
+## リレー側暗号化
+
+quietsyncは、Syncthingの [Untrusted (Encrypted)](https://docs.syncthing.net/users/untrusted.html) デバイス機能を使ったオプションのエンドツーエンド暗号化をサポートしています。有効にすると、EC2リレーは暗号化されたデータのみを保存します — インスタンスにrootアクセスがあってもファイルを読むことはできません。
+
+以下から保護します:
+
+- AWSレベルのデータ検閲
+- AWSアカウントを対象とした法的開示要請（召喚状等）
+- アカウント停止によるデータ漏洩
+
+### 仕組み
+
+```mermaid
+graph LR
+  subgraph "クライアントPC（信頼済み）"
+    F["平文ファイル"]
+    S["Syncthing<br>（パスワードで暗号化）"]
+    F --> S
+  end
+  subgraph "EC2リレー（非信頼）"
+    E["暗号化blob<br>（receiveEncrypted）"]
+  end
+  subgraph "別のPC（信頼済み）"
+    S2["Syncthing<br>（パスワードで復号）"]
+    F2["平文ファイル"]
+    S2 --> F2
+  end
+
+  S -->|"暗号化転送"| E
+  E -->|"暗号化転送"| S2
+```
+
+- 暗号化パスワードは各クライアントPCで設定され、リレーには送信されない
+- 暗号鍵はフォルダID + パスワードから導出される
+- 全クライアントPCで**同じパスワード**を使用する必要がある
+- パスワードはローカルの `~/.config/quietsync/local-config.json` にのみ保存される
+
+### 暗号化の有効化
+
+リレー上の master-config.json に `"encryption": true` を設定:
+
+```json
+{
+  "version": 1,
+  "relayDeviceId": "...",
+  "relayAddress": "tcp://100.x.x.x:22000",
+  "encryption": true,
+  "folders": [...]
+}
+```
+
+各クライアントPCでパスワードを設定:
+
+```bash
+# 初期化時に設定
+quietsync init <RELAY-DEVICE-ID> --encryption-password "your-secret-password"
+
+# または add 時に設定（未設定なら対話的に入力を求められる）
+quietsync add my-project ~/projects/my-project
+```
+
+> **警告:** 暗号化パスワードを紛失し、全てのクライアントPCも失われた場合、リレー上のデータは**復元不可能**です。各クライアントPCのローカルファイルは平文のまま保持されるため影響を受けません。
+
 ## CLIコマンド
 
 | コマンド | 説明 |
@@ -140,6 +215,15 @@ quietsync add my-project ~/projects/my-project
 | `quietsync sync` | 全マッピングをSyncthing設定と同期 |
 | `quietsync conflicts` | 全フォルダのコンフリクトファイルを一覧表示 |
 
+### 主要なオプション
+
+| オプション | 対象コマンド | 説明 |
+|---|---|---|
+| `--encryption-password <pw>` | `init`, `add` | リレー側暗号化パスワードの設定 |
+| `--relay-address <addr>` | `init` | リレーのSyncthingアドレス (`tcp://ip:port`) |
+| `--api-key <key>` | `init` | Syncthing APIキー（デフォルトは自動検出） |
+| `--force` | `init`, `add`, `remove` | 既存設定の上書き |
+
 ## マスター設定
 
 マスター設定（`master-config.json`）は全同期フォルダを定義し、EC2リレー上に置かれます。専用のSyncthingメタフォルダ経由でクライアントに配布されます。
@@ -149,6 +233,7 @@ quietsync add my-project ~/projects/my-project
   "version": 1,
   "relayDeviceId": "XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX",
   "relayAddress": "tcp://100.x.x.x:22000",
+  "encryption": true,
   "folders": [
     {
       "id": "my-project",
@@ -158,6 +243,17 @@ quietsync add my-project ~/projects/my-project
   ]
 }
 ```
+
+| フィールド | 型 | 説明 |
+|---|---|---|
+| `version` | number | 設定バージョン（現在 `1`） |
+| `relayDeviceId` | string | EC2リレーのSyncthing Device ID |
+| `relayAddress` | string | リレーのSyncthingリッスンアドレス |
+| `encryption` | boolean? | リレー側暗号化の有効化（デフォルト: `false`） |
+| `folders[].id` | string | フォルダの一意識別子 |
+| `folders[].label` | string | 表示名 |
+| `folders[].description` | string? | 任意の説明 |
+| `folders[].stignore` | string[]? | `.stignore` ファイルのパターン |
 
 ## 障害復旧
 
@@ -182,7 +278,8 @@ quietsync/
 │       ├── index.ts              # CLIエントリ（commander）
 │       ├── commands/             # init, status, add, remove, sync, conflicts
 │       ├── config/               # マスター/ローカル設定管理
-│       └── syncthing/            # Syncthing REST APIクライアント
+│       ├── syncthing/            # Syncthing REST APIクライアント
+│       └── helpers.ts            # ユーティリティ（アトミック書き込み、パスワードプロンプト）
 ├── cdk.json
 └── package.json
 ```

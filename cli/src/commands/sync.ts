@@ -1,6 +1,7 @@
 import { SyncthingClient } from "../syncthing/client.js";
 import { loadLocalConfig } from "../config/local.js";
 import { loadMasterConfig } from "../config/master.js";
+import { CliError } from "../errors.js";
 import { ensureDir } from "../helpers.js";
 
 export async function syncCommand(): Promise<void> {
@@ -10,6 +11,16 @@ export async function syncCommand(): Promise<void> {
     localConfig.syncthingUrl,
     localConfig.syncthingApiKey
   );
+
+  // 暗号化が有効な場合、パスワードの存在を確認
+  const encryptionPassword = masterConfig.encryption
+    ? localConfig.encryptionPassword
+    : undefined;
+  if (masterConfig.encryption && !encryptionPassword) {
+    throw new CliError(
+      "Encryption is enabled but no password is set. Run `quietsync init --encryption-password <password>` or `quietsync add` to set it."
+    );
+  }
 
   const stFolders = await client.getFolders();
   const stFolderMap = new Map(stFolders.map((f) => [f.id, f]));
@@ -31,11 +42,19 @@ export async function syncCommand(): Promise<void> {
     if (!stFolder) {
       // Syncthingに存在しない → 追加
       await ensureDir(mapping.localPath);
+
+      const relayDevice: { deviceID: string; encryptionPassword?: string } = {
+        deviceID: masterConfig.relayDeviceId,
+      };
+      if (encryptionPassword) {
+        relayDevice.encryptionPassword = encryptionPassword;
+      }
+
       await client.putFolder({
         id: mapping.folderId,
         label: masterFolder.label,
         path: mapping.localPath,
-        devices: [{ deviceID: masterConfig.relayDeviceId }],
+        devices: [relayDevice],
         type: "sendreceive",
         rescanIntervalS: 60,
         fsWatcherEnabled: true,

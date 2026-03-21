@@ -37,6 +37,7 @@ quietsync bridges the gap between cloud sync services and self-hosted solutions:
 
 - **Asynchronous sync** — EC2 relay ensures data is always available for the next machine that comes online
 - **Zero-trust networking** — Tailscale (WireGuard) + Syncthing (TLS) double encryption, no public ports
+- **Relay-side encryption (censorship resistance)** — optional end-to-end encryption using Syncthing's Untrusted Device feature; the relay stores only encrypted blobs, protecting data from AWS-level inspection and legal disclosure requests
 - **Infrastructure as Code** — entire AWS stack managed with CDK (`npx cdk deploy`)
 - **Declarative folder management** — master config defines folders, each PC maps them to local paths
 - **Self-healing** — Syncthing certificates backed up to S3 (preserves Device ID across rebuilds), daily EBS snapshots
@@ -113,6 +114,12 @@ cd cli && npm install && npm run build && npm link
 quietsync init <RELAY-DEVICE-ID> --relay-address tcp://100.x.x.x:22000
 ```
 
+If relay-side encryption is enabled in your master config, set the password during init:
+```bash
+quietsync init <RELAY-DEVICE-ID> --relay-address tcp://100.x.x.x:22000 \
+  --encryption-password "your-secret-password"
+```
+
 ### 4. Add folders
 
 Once the meta folder syncs (check via `quietsync status`):
@@ -129,6 +136,73 @@ quietsync add my-project ~/projects/my-project
 # PC-B: quietsync add my-project ~/work/my-project
 ```
 
+If encryption is enabled and no password is configured yet, you will be prompted to enter one. You can also pass it explicitly:
+```bash
+quietsync add my-project ~/projects/my-project --encryption-password "your-secret-password"
+```
+
+## Relay-Side Encryption
+
+quietsync supports optional end-to-end encryption using Syncthing's [Untrusted (Encrypted)](https://docs.syncthing.net/users/untrusted.html) device feature. When enabled, the EC2 relay stores only encrypted data — it cannot read your files even with root access to the instance.
+
+This protects against:
+- AWS-level data inspection or censorship
+- Legal disclosure requests (subpoenas) targeting your AWS account
+- Account suspension leading to data exposure
+
+### How it works
+
+```mermaid
+graph LR
+  subgraph "Client PC (trusted)"
+    F["Plain files"]
+    S["Syncthing<br>(encrypts with password)"]
+    F --> S
+  end
+  subgraph "EC2 Relay (untrusted)"
+    E["Encrypted blobs<br>(receiveEncrypted)"]
+  end
+  subgraph "Another PC (trusted)"
+    S2["Syncthing<br>(decrypts with password)"]
+    F2["Plain files"]
+    S2 --> F2
+  end
+
+  S -->|"encrypted transfer"| E
+  E -->|"encrypted transfer"| S2
+```
+
+- The encryption password is set on each client PC and never sent to the relay
+- The encryption key is derived from the folder ID + password
+- All client PCs must use the **same password**
+- The password is stored locally in `~/.config/quietsync/local-config.json`
+
+### Enabling encryption
+
+Set `"encryption": true` in master-config.json on the relay:
+
+```json
+{
+  "version": 1,
+  "relayDeviceId": "...",
+  "relayAddress": "tcp://100.x.x.x:22000",
+  "encryption": true,
+  "folders": [...]
+}
+```
+
+Then set the password on each client PC:
+
+```bash
+# During init
+quietsync init <RELAY-DEVICE-ID> --encryption-password "your-secret-password"
+
+# Or during add (prompted interactively if not set)
+quietsync add my-project ~/projects/my-project
+```
+
+> **Warning:** If you lose the encryption password and all client PCs are lost, the data on the relay is **unrecoverable**. Local files on each client PC remain in plaintext and are unaffected.
+
 ## CLI Commands
 
 | Command | Description |
@@ -140,6 +214,15 @@ quietsync add my-project ~/projects/my-project
 | `quietsync sync` | Reconcile all mappings with Syncthing |
 | `quietsync conflicts` | List sync conflict files across all folders |
 
+### Notable options
+
+| Option | Commands | Description |
+|---|---|---|
+| `--encryption-password <pw>` | `init`, `add` | Set the relay-side encryption password |
+| `--relay-address <addr>` | `init` | Relay Syncthing address (`tcp://ip:port`) |
+| `--api-key <key>` | `init` | Syncthing API key (auto-detected by default) |
+| `--force` | `init`, `add`, `remove` | Overwrite existing configuration |
+
 ## Master Config
 
 The master config (`master-config.json`) defines all sync folders and lives on the EC2 relay. It's distributed to clients via a special Syncthing meta folder.
@@ -149,6 +232,7 @@ The master config (`master-config.json`) defines all sync folders and lives on t
   "version": 1,
   "relayDeviceId": "XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX",
   "relayAddress": "tcp://100.x.x.x:22000",
+  "encryption": true,
   "folders": [
     {
       "id": "my-project",
@@ -158,6 +242,17 @@ The master config (`master-config.json`) defines all sync folders and lives on t
   ]
 }
 ```
+
+| Field | Type | Description |
+|---|---|---|
+| `version` | number | Config version (currently `1`) |
+| `relayDeviceId` | string | Syncthing Device ID of the EC2 relay |
+| `relayAddress` | string | Syncthing listen address of the relay |
+| `encryption` | boolean? | Enable relay-side encryption (default: `false`) |
+| `folders[].id` | string | Unique folder identifier |
+| `folders[].label` | string | Display name |
+| `folders[].description` | string? | Optional description |
+| `folders[].stignore` | string[]? | Patterns for `.stignore` file |
 
 ## Disaster Recovery
 
@@ -182,7 +277,8 @@ quietsync/
 │       ├── index.ts              # CLI entry (commander)
 │       ├── commands/             # init, status, add, remove, sync, conflicts
 │       ├── config/               # Master/local config management
-│       └── syncthing/            # Syncthing REST API client
+│       ├── syncthing/            # Syncthing REST API client
+│       └── helpers.ts            # Utilities (atomic writes, password prompt)
 ├── cdk.json
 └── package.json
 ```

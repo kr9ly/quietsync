@@ -23,6 +23,10 @@ program
   .option("--api-key <key>", "Syncthing API key (auto-detected by default)")
   .option("--url <url>", "Syncthing URL", DEFAULT_SYNCTHING_URL)
   .option("--relay-address <addr>", "Relay Syncthing address (tcp://ip:port)")
+  .option(
+    "--encryption-password <password>",
+    "Password for relay-side encryption (stored locally only)"
+  )
   .option("--force", "Reinitialize even if already configured", false)
   .action(initCommand);
 
@@ -36,6 +40,10 @@ program
   .description("Add a folder mapping")
   .argument("<folder-id>", "Folder ID from master config")
   .argument("<local-path>", "Local directory path")
+  .option(
+    "--encryption-password <password>",
+    "Password for relay-side encryption (if not set in local config)"
+  )
   .option("--force", "Overwrite existing mapping", false)
   .action(addCommand);
 

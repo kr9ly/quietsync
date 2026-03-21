@@ -1,10 +1,15 @@
 import { SyncthingApiError, SyncthingNotRunningError } from "../errors.js";
 
+export interface SyncthingFolderDevice {
+  deviceID: string;
+  encryptionPassword?: string;
+}
+
 export interface SyncthingFolderConfig {
   id: string;
   label: string;
   path: string;
-  devices: { deviceID: string }[];
+  devices: SyncthingFolderDevice[];
   type?: string;
   rescanIntervalS?: number;
   fsWatcherEnabled?: boolean;
