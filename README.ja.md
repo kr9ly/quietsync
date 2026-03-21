@@ -98,6 +98,7 @@ quietsyncは最安のストレージではありません — プロジェクト
 
 - CDKブートストラップ済みのAWSアカウント（CDKブートストラップにはAdministratorAccess推奨）
 - [Tailscale](https://login.tailscale.com/start) アカウント（無料プラン可）
+- 各クライアントPCにTailscaleがインストール済み（リレーと同じtailnetに参加）
 - 各クライアントPCにSyncthingがインストール済み
 - Node.js 18+
 
@@ -163,8 +164,8 @@ cd cli && npm install && npm run build && npm link
 # Syncthingを起動（quietsyncが管理）
 quietsync start
 
-# quietsyncのセットアップ（リレー情報はAWSから自動取得）
-quietsync setup --aws-profile <profile> --aws-region <region>
+# quietsyncのセットアップ（Tailscale経由でリレーを自動検出）
+quietsync setup
 ```
 
 `.bashrc` に追加して自動起動を設定:
@@ -192,8 +193,8 @@ cd cli && npm install && npm run build && npm link
 
 quietsync start
 
-# リレーに接続（マスター設定は自動同期）
-quietsync connect --aws-profile <profile> --aws-region <region>
+# リレーに接続（Tailscale経由で自動検出、マスター設定は自動同期）
+quietsync connect
 
 # マスター設定の同期を待ってからフォルダを接続
 quietsync status
@@ -319,8 +320,6 @@ quietsync attach my-project ~/projects/my-project
 
 | オプション | 対象コマンド | 説明 |
 |---|---|---|
-| `--aws-profile <profile>` | `setup`, `connect` | SSMアクセス用のAWSプロファイル名 |
-| `--aws-region <region>` | `setup`, `connect` | AWSリージョン |
 | `--encryption-password <pw>` | `setup`, `connect`, `attach` | リレー側暗号化パスワードの設定 |
 | `--stignore <patterns>` | `attach` | 新規フォルダのカンマ区切り.stignoreパターン |
 | `--label <label>` | `attach` | 新規フォルダの表示名 |

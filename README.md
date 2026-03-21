@@ -98,6 +98,7 @@ quietsync is not the cheapest storage option — it's designed for developers wh
 
 - AWS account with CDK bootstrapped (AdministratorAccess recommended for CDK bootstrap)
 - [Tailscale](https://login.tailscale.com/start) account (free tier)
+- Tailscale installed on each client PC (joined to the same tailnet as the relay)
 - Syncthing installed on each client PC
 - Node.js 18+
 
@@ -163,8 +164,8 @@ cd cli && npm install && npm run build && npm link
 # Start Syncthing (managed by quietsync)
 quietsync start
 
-# Set up quietsync (fetches relay info from AWS automatically)
-quietsync setup --aws-profile <profile> --aws-region <region>
+# Set up quietsync (discovers relay automatically via Tailscale)
+quietsync setup
 ```
 
 Add `quietsync start` to your `.bashrc` for automatic startup:
@@ -192,8 +193,8 @@ cd cli && npm install && npm run build && npm link
 
 quietsync start
 
-# Connect to the relay (master config syncs automatically)
-quietsync connect --aws-profile <profile> --aws-region <region>
+# Connect to the relay (discovered automatically via Tailscale)
+quietsync connect
 
 # Wait for master config to sync, then attach folders
 quietsync status
@@ -318,8 +319,6 @@ quietsync attach my-project ~/projects/my-project
 
 | Option | Commands | Description |
 |---|---|---|
-| `--aws-profile <profile>` | `setup`, `connect` | AWS profile name for SSM access |
-| `--aws-region <region>` | `setup`, `connect` | AWS region |
 | `--encryption-password <pw>` | `setup`, `connect`, `attach` | Set the relay-side encryption password |
 | `--stignore <patterns>` | `attach` | Comma-separated .stignore patterns for new folders |
 | `--label <label>` | `attach` | Display name for new folders |
