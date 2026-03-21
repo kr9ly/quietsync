@@ -25,22 +25,18 @@ quietsync自体のコードは以下に限定されます:
 
 ### 信頼境界
 
-```
-┌─────────────────────────────────────────────────────────┐
-│ あなたのAWSアカウント                                     │
-│  ┌──────────────┐  ┌──────────┐  ┌───────────────────┐ │
-│  │ EC2 (relay)  │  │ S3       │  │ Secrets Manager   │ │
-│  │ - Syncthing  │  │ - 証明書  │  │ - Tailscale OAuth │ │
-│  │ - Tailscale  │  │          │  │                   │ │
-│  └──────────────┘  └──────────┘  └───────────────────┘ │
-└─────────────────────────────────────────────────────────┘
-         ▲ Tailscale VPN (WireGuard)
-         │ 公開ポートなし
-┌────────┴────────┐
-│ あなたのPC (WSL2)│
-│ - Syncthing     │
-│ - quietsync CLI │
-└─────────────────┘
+```mermaid
+graph TB
+  subgraph AWS["あなたのAWSアカウント"]
+    EC2["EC2 (relay)<br>- Syncthing<br>- Tailscale"]
+    S3["S3<br>- 証明書"]
+    SM["Secrets Manager<br>- Tailscale OAuth"]
+  end
+  subgraph PC["あなたのPC (WSL2)"]
+    CLI["Syncthing<br>+ quietsync CLI"]
+  end
+
+  CLI <-->|"Tailscale VPN (WireGuard)<br>公開ポートなし"| EC2
 ```
 
 **信頼するもの:**

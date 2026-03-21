@@ -25,22 +25,18 @@ quietsync's own code is limited to:
 
 ### Trust boundaries
 
-```
-┌─────────────────────────────────────────────────────────┐
-│ Your AWS Account                                        │
-│  ┌──────────────┐  ┌──────────┐  ┌───────────────────┐ │
-│  │ EC2 (relay)  │  │ S3       │  │ Secrets Manager   │ │
-│  │ - Syncthing  │  │ - certs  │  │ - Tailscale OAuth │ │
-│  │ - Tailscale  │  │          │  │                   │ │
-│  └──────────────┘  └──────────┘  └───────────────────┘ │
-└─────────────────────────────────────────────────────────┘
-         ▲ Tailscale VPN (WireGuard)
-         │ No public ports
-┌────────┴────────┐
-│ Your PCs (WSL2) │
-│ - Syncthing     │
-│ - quietsync CLI │
-└─────────────────┘
+```mermaid
+graph TB
+  subgraph AWS["Your AWS Account"]
+    EC2["EC2 (relay)<br>- Syncthing<br>- Tailscale"]
+    S3["S3<br>- certs"]
+    SM["Secrets Manager<br>- Tailscale OAuth"]
+  end
+  subgraph PC["Your PCs (WSL2)"]
+    CLI["Syncthing<br>+ quietsync CLI"]
+  end
+
+  CLI <-->|"Tailscale VPN (WireGuard)<br>No public ports"| EC2
 ```
 
 **Trusted:**
