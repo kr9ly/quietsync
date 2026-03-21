@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import { SyncthingClient } from "../syncthing/client.js";
+import { removeOldRelayDevices } from "../syncthing/cleanup.js";
 import { connectSyncthing } from "../syncthing/connect.js";
 import { saveLocalConfig } from "../config/local.js";
 import { LocalConfig } from "../config/types.js";
@@ -47,8 +48,13 @@ export async function connectCommand(opts: ConnectOptions): Promise<void> {
   const localStatus = (await client.getSystemStatus()) as { myID?: string };
   const localDeviceId = localStatus.myID;
 
-  // リレーデバイスをローカルSyncthingに追加
+  // --force時: 旧リレーデバイスの削除とフォルダのデバイスリスト更新
   const devices = await client.getDevices();
+  if (opts.force) {
+    await removeOldRelayDevices(client, devices, relayInfo.deviceId);
+  }
+
+  // リレーデバイスをローカルSyncthingに追加
   if (!devices.some((d) => d.deviceID === relayInfo.deviceId)) {
     await client.putDevice({
       deviceID: relayInfo.deviceId,

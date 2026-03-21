@@ -97,6 +97,10 @@ export class SyncthingClient {
     await this.request("PUT", `/rest/config/devices/${encodeURIComponent(config.deviceID)}`, config);
   }
 
+  async deleteDevice(deviceID: string): Promise<void> {
+    await this.request("DELETE", `/rest/config/devices/${encodeURIComponent(deviceID)}`);
+  }
+
   async getConnections(): Promise<Record<string, unknown>> {
     return this.request("GET", "/rest/system/connections");
   }

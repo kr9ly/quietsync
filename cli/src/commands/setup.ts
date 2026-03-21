@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { SyncthingClient } from "../syncthing/client.js";
+import { removeOldRelayDevices } from "../syncthing/cleanup.js";
 import { connectSyncthing } from "../syncthing/connect.js";
 import { saveLocalConfig } from "../config/local.js";
 import { LocalConfig, MasterConfig } from "../config/types.js";
@@ -49,8 +50,13 @@ export async function setupCommand(opts: SetupOptions): Promise<void> {
   const localStatus = (await client.getSystemStatus()) as { myID?: string };
   const localDeviceId = localStatus.myID;
 
-  // リレーデバイスをローカルSyncthingに追加
+  // --force時: 旧リレーデバイスの削除とフォルダのデバイスリスト更新
   const devices = await client.getDevices();
+  if (opts.force) {
+    await removeOldRelayDevices(client, devices, relayInfo.deviceId);
+  }
+
+  // リレーデバイスをローカルSyncthingに追加
   if (!devices.some((d) => d.deviceID === relayInfo.deviceId)) {
     await client.putDevice({
       deviceID: relayInfo.deviceId,
@@ -82,14 +88,17 @@ export async function setupCommand(opts: SetupOptions): Promise<void> {
     console.log("Meta folder already configured.");
   }
 
-  // master-config.json の生成
+  // master-config.json の生成・更新
   const masterConfigPath = path.join(DEFAULT_META_PATH, MASTER_CONFIG_FILENAME);
+  let masterExists = false;
   try {
     await fs.access(masterConfigPath);
-    if (!opts.force) {
-      console.log("Master config already exists (keeping existing).");
-    }
+    masterExists = true;
   } catch {
+    // file doesn't exist
+  }
+
+  if (!masterExists) {
     const masterConfig: MasterConfig = {
       version: 1,
       relayDeviceId: relayInfo.deviceId,
@@ -98,6 +107,16 @@ export async function setupCommand(opts: SetupOptions): Promise<void> {
     };
     await atomicWriteJson(masterConfigPath, masterConfig);
     console.log("Master config created.");
+  } else if (opts.force) {
+    // --force時: リレー情報を更新（フォルダ定義は保持）
+    const raw = await fs.readFile(masterConfigPath, "utf-8");
+    const existing = JSON.parse(raw) as MasterConfig;
+    existing.relayDeviceId = relayInfo.deviceId;
+    existing.relayAddress = relayInfo.address;
+    await atomicWriteJson(masterConfigPath, existing);
+    console.log("Master config updated with new relay info.");
+  } else {
+    console.log("Master config already exists (keeping existing).");
   }
 
   // ローカル設定ファイルの作成
