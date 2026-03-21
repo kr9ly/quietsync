@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { loadLocalConfig } from "../config/local.js";
 import { loadMasterConfig } from "../config/master.js";
+import { DEFAULT_META_PATH } from "../config/constants.js";
 
 const CONFLICT_PATTERN = /\.sync-conflict-\d{8}-\d{6}-[A-Z0-9]{7}\./;
 
@@ -60,7 +61,7 @@ export async function conflictsCommand(): Promise<void> {
 
   let masterConfig;
   try {
-    masterConfig = await loadMasterConfig(localConfig.metaFolderPath);
+    masterConfig = await loadMasterConfig(DEFAULT_META_PATH);
   } catch {
     console.log(
       "Warning: Master config not yet available. Is the meta folder synced?\n"

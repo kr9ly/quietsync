@@ -1,19 +1,17 @@
-import { SyncthingClient } from "../syncthing/client.js";
 import { loadLocalConfig } from "../config/local.js";
 import { loadMasterConfig } from "../config/master.js";
+import { DEFAULT_META_PATH } from "../config/constants.js";
 import { scanConflictFiles } from "./conflicts.js";
+import { connectSyncthing } from "../syncthing/connect.js";
 
 export async function statusCommand(): Promise<void> {
   const localConfig = await loadLocalConfig();
-  const client = new SyncthingClient(
-    localConfig.syncthingUrl,
-    localConfig.syncthingApiKey
-  );
+  const client = await connectSyncthing();
 
   // マスター設定を読み込み
   let masterConfig;
   try {
-    masterConfig = await loadMasterConfig(localConfig.metaFolderPath);
+    masterConfig = await loadMasterConfig(DEFAULT_META_PATH);
   } catch {
     console.log(
       "Warning: Master config not yet available. Is the meta folder synced?\n"
@@ -51,13 +49,12 @@ export async function statusCommand(): Promise<void> {
     let pathDisplay: string;
 
     if (!localPath) {
-      status = "NOT MAPPED";
-      pathDisplay = "(run: quietsync add)";
+      status = "NOT ATTACHED";
+      pathDisplay = "(run: quietsync attach)";
     } else if (!inSyncthing) {
       status = "NOT SYNCED";
-      pathDisplay = `${localPath} (run: quietsync sync)`;
+      pathDisplay = `${localPath} (run: quietsync recover)`;
     } else {
-      // コンフリクトファイルをファイルシステムから検出
       const conflicts = await scanConflictFiles(localPath);
       if (conflicts.length > 0) {
         status = `CONFLICT(${conflicts.length})`;
@@ -88,7 +85,7 @@ export async function statusCommand(): Promise<void> {
 
   if (totalConflicts > 0) {
     console.log(
-      `\n⚠ ${totalConflicts} conflict(s) detected. Run \`quietsync conflicts\` for details.`
+      `\n${totalConflicts} conflict(s) detected. Run \`quietsync conflicts\` for details.`
     );
   }
 

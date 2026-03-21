@@ -1,14 +1,11 @@
-import { SyncthingClient } from "../syncthing/client.js";
-import {
-  loadLocalConfig,
-  addMapping,
-  saveLocalConfig,
-} from "../config/local.js";
+import { loadLocalConfig, addMapping, saveLocalConfig } from "../config/local.js";
 import { loadMasterConfig, saveMasterConfig } from "../config/master.js";
+import { DEFAULT_META_PATH } from "../config/constants.js";
 import { CliError, FolderConflictError } from "../errors.js";
 import { resolveAbsolutePath, ensureDir, promptPassword } from "../helpers.js";
+import { connectSyncthing } from "../syncthing/connect.js";
 
-interface AddOptions {
+interface AttachOptions {
   label?: string;
   stignore?: string;
   encryptionPassword?: string;
@@ -18,14 +15,11 @@ interface AddOptions {
 export async function attachCommand(
   folderId: string,
   localPath: string,
-  opts: AddOptions
+  opts: AttachOptions
 ): Promise<void> {
   const localConfig = await loadLocalConfig();
-  const masterConfig = await loadMasterConfig(localConfig.metaFolderPath);
-  const client = new SyncthingClient(
-    localConfig.syncthingUrl,
-    localConfig.syncthingApiKey
-  );
+  const masterConfig = await loadMasterConfig(DEFAULT_META_PATH);
+  const client = await connectSyncthing();
 
   // S3モードでは暗号化が必須
   if (masterConfig.storageType === "s3" && !masterConfig.encryption) {
@@ -48,7 +42,7 @@ export async function attachCommand(
       ...(stignore ? { stignore } : {}),
     };
     masterConfig.folders.push(masterFolder);
-    await saveMasterConfig(localConfig.metaFolderPath, masterConfig);
+    await saveMasterConfig(DEFAULT_META_PATH, masterConfig);
     console.log(`Folder "${folderId}" registered in master config.`);
   }
 
@@ -132,6 +126,6 @@ export async function attachCommand(
   // ローカル設定を更新
   await addMapping(folderId, absPath);
 
-  console.log(`Added: ${folderId} → ${absPath}`);
+  console.log(`Attached: ${folderId} → ${absPath}`);
   console.log("Syncthing will begin syncing shortly.");
 }

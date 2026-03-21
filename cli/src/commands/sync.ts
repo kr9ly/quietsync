@@ -1,21 +1,19 @@
-import { SyncthingClient } from "../syncthing/client.js";
 import { loadLocalConfig } from "../config/local.js";
 import { loadMasterConfig } from "../config/master.js";
+import { DEFAULT_META_PATH } from "../config/constants.js";
 import { CliError } from "../errors.js";
 import { ensureDir } from "../helpers.js";
+import { connectSyncthing } from "../syncthing/connect.js";
 
 export async function recoverCommand(): Promise<void> {
   const localConfig = await loadLocalConfig();
-  const masterConfig = await loadMasterConfig(localConfig.metaFolderPath);
-  const client = new SyncthingClient(
-    localConfig.syncthingUrl,
-    localConfig.syncthingApiKey
-  );
+  const masterConfig = await loadMasterConfig(DEFAULT_META_PATH);
+  const client = await connectSyncthing();
 
   // S3モードでは暗号化が必須
   if (masterConfig.storageType === "s3" && !masterConfig.encryption) {
     throw new CliError(
-      "S3 storage mode requires encryption to be enabled. Set \"encryption\": true in master-config.json."
+      'S3 storage mode requires encryption to be enabled. Set "encryption": true in master-config.json.'
     );
   }
 
@@ -25,7 +23,7 @@ export async function recoverCommand(): Promise<void> {
     : undefined;
   if (masterConfig.encryption && !encryptionPassword) {
     throw new CliError(
-      "Encryption is enabled but no password is set. Run `quietsync add` with --encryption-password to set it."
+      "Encryption is enabled but no password is set. Run `quietsync attach` with --encryption-password to set it."
     );
   }
 
@@ -41,13 +39,12 @@ export async function recoverCommand(): Promise<void> {
 
     if (!masterFolder) {
       console.log(
-        `Warning: "${mapping.folderId}" is in local config but not in master. Consider removing.`
+        `Warning: "${mapping.folderId}" is in local config but not in master. Consider detaching.`
       );
       continue;
     }
 
     if (!stFolder) {
-      // Syncthingに存在しない → 追加
       await ensureDir(mapping.localPath);
 
       const relayDevice: { deviceID: string; encryptionPassword?: string } = {
@@ -66,20 +63,19 @@ export async function recoverCommand(): Promise<void> {
         rescanIntervalS: 60,
         fsWatcherEnabled: true,
       });
-      console.log(`Added to Syncthing: ${mapping.folderId} → ${mapping.localPath}`);
+      console.log(`Recovered: ${mapping.folderId} → ${mapping.localPath}`);
       changes++;
     } else if (stFolder.path !== mapping.localPath) {
-      // パスが不一致 → 警告のみ
       console.log(
         `Warning: "${mapping.folderId}" path mismatch. Syncthing: ${stFolder.path}, Local config: ${mapping.localPath}`
       );
-    } else {
-      // OK
     }
   }
 
   if (changes === 0) {
-    console.log("All mappings are already registered in Syncthing. Nothing to recover.");
+    console.log(
+      "All mappings are already registered in Syncthing. Nothing to recover."
+    );
   } else {
     console.log(`\n${changes} folder(s) recovered in Syncthing.`);
   }

@@ -18,11 +18,6 @@ export interface MasterFolder {
 /** ローカルマッピング - 各PC固有の設定 */
 export interface LocalConfig {
   version: number;
-  syncthingApiKey: string;
-  syncthingUrl: string;
-  metaFolderPath: string;
-  relayDeviceId: string;
-  relayAddress: string;
   encryptionPassword?: string; // リレー暗号化パスワード（全フォルダ共通）
   mappings: FolderMapping[];
 }

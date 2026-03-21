@@ -1,20 +1,17 @@
-import { SyncthingClient } from "../syncthing/client.js";
 import { loadLocalConfig, removeMapping } from "../config/local.js";
 import { CliError } from "../errors.js";
+import { connectSyncthing } from "../syncthing/connect.js";
 
-interface RemoveOptions {
+interface DetachOptions {
   force: boolean;
 }
 
 export async function detachCommand(
   folderId: string,
-  opts: RemoveOptions
+  opts: DetachOptions
 ): Promise<void> {
   const localConfig = await loadLocalConfig();
-  const client = new SyncthingClient(
-    localConfig.syncthingUrl,
-    localConfig.syncthingApiKey
-  );
+  const client = await connectSyncthing();
 
   const mapping = localConfig.mappings.find((m) => m.folderId === folderId);
   if (!mapping && !opts.force) {
