@@ -18,7 +18,7 @@ README.md (英語) と README.ja.md (日本語) を生成・更新してくだ�
 
 - **プロジェクト名 + 一行説明**
 - **言語切り替えリンク** (英語版に `[日本語](README.ja.md)`、日本語版に `[English](README.md)`)
-- **アーキテクチャ図** (ASCII art)
+- **アーキテクチャ図** (mermaid記法の ```mermaid コードブロックで記述。GitHub上でネイティブレンダリングされる)
 - **What is this? / これは何?** — 他ツールとの比較
 - **Features / 特徴** — 機能一覧
 - **Cost / コスト** — AWSリソースごとの月額目安

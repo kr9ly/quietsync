@@ -4,13 +4,20 @@
 
 複数マシン間のセキュアなセルフホスト型ファイル同期 — マシンが同時にオンラインでなくても動作します。
 
-```
-PC-A (WSL2)           AWS EC2 (常時起動)          PC-B (WSL2)
-┌───────────┐      ┌──────────────────┐      ┌───────────┐
-│ Syncthing  │◄────►│  Syncthing       │◄────►│ Syncthing  │
-│ + quietsync│      │  + Tailscale     │      │ + quietsync│
-└───────────┘      │  + EBS (gp3)     │      └───────────┘
-            Tailscale VPN (WireGuard)
+```mermaid
+graph LR
+  subgraph "PC-A (WSL2)"
+    A[Syncthing<br>+ quietsync]
+  end
+  subgraph "AWS EC2 (常時起動)"
+    R[Syncthing<br>+ Tailscale<br>+ EBS gp3]
+  end
+  subgraph "PC-B (WSL2)"
+    B[Syncthing<br>+ quietsync]
+  end
+
+  A <-->|Tailscale VPN<br>WireGuard| R
+  R <-->|Tailscale VPN<br>WireGuard| B
 ```
 
 ## これは何？

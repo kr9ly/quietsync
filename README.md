@@ -4,13 +4,20 @@
 
 Secure, self-hosted file sync across multiple machines — works even when they're never online at the same time.
 
-```
-PC-A (WSL2)           AWS EC2 (always-on)         PC-B (WSL2)
-┌───────────┐      ┌──────────────────┐      ┌───────────┐
-│ Syncthing  │◄────►│  Syncthing       │◄────►│ Syncthing  │
-│ + quietsync│      │  + Tailscale     │      │ + quietsync│
-└───────────┘      │  + EBS (gp3)     │      └───────────┘
-            Tailscale VPN (WireGuard)
+```mermaid
+graph LR
+  subgraph "PC-A (WSL2)"
+    A[Syncthing<br>+ quietsync]
+  end
+  subgraph "AWS EC2 (always-on)"
+    R[Syncthing<br>+ Tailscale<br>+ EBS gp3]
+  end
+  subgraph "PC-B (WSL2)"
+    B[Syncthing<br>+ quietsync]
+  end
+
+  A <-->|Tailscale VPN<br>WireGuard| R
+  R <-->|Tailscale VPN<br>WireGuard| B
 ```
 
 ## What is this?
