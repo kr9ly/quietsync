@@ -93,6 +93,8 @@ export async function initCommand(
     syncthingApiKey: apiKey,
     syncthingUrl,
     metaFolderPath,
+    relayDeviceId,
+    relayAddress,
     ...(opts.encryptionPassword
       ? { encryptionPassword: opts.encryptionPassword }
       : {}),

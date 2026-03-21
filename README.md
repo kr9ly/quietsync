@@ -98,7 +98,7 @@ quietsync is not the cheapest storage option — it's designed for developers wh
 ## Prerequisites
 
 - AWS account with CDK bootstrapped
-- [Tailscale](https://tailscale.com/) account (free tier)
+- [Tailscale](https://login.tailscale.com/start) account (free tier)
 - Syncthing installed on each client PC
 - Node.js 18+
 

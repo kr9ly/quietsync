@@ -6,6 +6,10 @@ import { addCommand } from "./commands/add.js";
 import { removeCommand } from "./commands/remove.js";
 import { syncCommand } from "./commands/sync.js";
 import { conflictsCommand } from "./commands/conflicts.js";
+import {
+  masterConfigInitCommand,
+  masterConfigAddFolderCommand,
+} from "./commands/master-config.js";
 import { CliError } from "./errors.js";
 import { DEFAULT_SYNCTHING_URL } from "./config/constants.js";
 
@@ -63,6 +67,27 @@ program
   .command("conflicts")
   .description("List all sync conflict files across mapped folders")
   .action(conflictsCommand);
+
+const masterConfig = program
+  .command("master-config")
+  .description("Manage the master configuration");
+
+masterConfig
+  .command("init")
+  .description("Create a new master-config.json in the meta folder")
+  .option("--force", "Overwrite existing master config", false)
+  .action(masterConfigInitCommand);
+
+masterConfig
+  .command("add-folder")
+  .description("Add a folder to the master config")
+  .argument("<folder-id>", "Unique folder identifier")
+  .option("--label <label>", "Display name (defaults to folder ID)")
+  .option(
+    "--stignore <patterns>",
+    "Comma-separated .stignore patterns (e.g. node_modules,dist,.git)"
+  )
+  .action(masterConfigAddFolderCommand);
 
 program.parseAsync().catch((err: unknown) => {
   if (err instanceof CliError) {

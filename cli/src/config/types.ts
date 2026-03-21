@@ -21,6 +21,8 @@ export interface LocalConfig {
   syncthingApiKey: string;
   syncthingUrl: string;
   metaFolderPath: string;
+  relayDeviceId: string;
+  relayAddress: string;
   encryptionPassword?: string; // リレー暗号化パスワード（全フォルダ共通）
   mappings: FolderMapping[];
 }

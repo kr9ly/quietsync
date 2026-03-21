@@ -13,8 +13,12 @@ echo "=== Setup started at $(date) ==="
 apt-get update -y
 apt-get upgrade -y
 
-# --- Install AWS CLI (for SSM Parameter Store / S3) ---
-apt-get install -y awscli jq
+# --- Install AWS CLI v2 (for SSM Parameter Store / S3) ---
+apt-get install -y jq unzip
+curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip" -o /tmp/awscliv2.zip
+unzip -q /tmp/awscliv2.zip -d /tmp
+/tmp/aws/install
+rm -rf /tmp/awscliv2.zip /tmp/aws
 
 # --- Get region from instance metadata (IMDSv2) ---
 TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
@@ -136,6 +140,9 @@ sleep 2
 TAILSCALE_IP=$(tailscale ip -4)
 sed -i "s|<address>127.0.0.1:8384</address>|<address>${TAILSCALE_IP}:8384</address>|" "$SYNCTHING_CONFIG"
 sed -i "s|<listenAddress>default</listenAddress>|<listenAddress>tcp://${TAILSCALE_IP}:22000</listenAddress>|" "$SYNCTHING_CONFIG"
+
+# Set default folder path for auto-accept
+sed -i "s|<defaultFolderPath>~</defaultFolderPath>|<defaultFolderPath>${SYNC_DATA_DIR}</defaultFolderPath>|" "$SYNCTHING_CONFIG"
 
 # Disable global discovery and relaying (Tailscale handles connectivity)
 sed -i 's|<globalAnnounceEnabled>true</globalAnnounceEnabled>|<globalAnnounceEnabled>false</globalAnnounceEnabled>|' "$SYNCTHING_CONFIG"

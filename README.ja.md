@@ -98,7 +98,7 @@ quietsyncは最安のストレージではありません — プロジェクト
 ## 前提条件
 
 - CDKブートストラップ済みのAWSアカウント
-- [Tailscale](https://tailscale.com/) アカウント（無料プラン可）
+- [Tailscale](https://login.tailscale.com/start) アカウント（無料プラン可）
 - 各クライアントPCにSyncthingがインストール済み
 - Node.js 18+
 
