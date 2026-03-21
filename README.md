@@ -38,9 +38,8 @@ quietsync bridges the gap between cloud sync services and self-hosted solutions:
 - **Asynchronous sync** — EC2 relay ensures data is always available for the next machine that comes online
 - **Zero-trust networking** — Tailscale (WireGuard) + Syncthing (TLS) double encryption, no public ports
 - **Relay-side encryption (censorship resistance)** — optional end-to-end encryption using Syncthing's Untrusted Device feature; the relay stores only encrypted blobs, protecting data from AWS-level inspection and legal disclosure requests
-- **Infrastructure as Code** — entire AWS stack managed with CDK (`npx cdk deploy`)
-- **Declarative folder management** — master config defines folders, each PC maps them to local paths
 - **Flexible storage backends** — choose between EBS (low latency, simple) or S3 (cost-effective at scale, encryption enforced)
+- **Infrastructure as Code** — entire AWS stack managed with CDK (`npx cdk deploy`)
 - **Self-healing** — Syncthing certificates backed up to S3 (preserves Device ID across rebuilds), daily EBS snapshots
 - **Health monitoring** — disk/memory/process checks every 15 min, CloudWatch Alarm, email alerts
 - **Conflict detection** — `quietsync conflicts` finds and lists Syncthing conflict files
@@ -97,7 +96,7 @@ quietsync is not the cheapest storage option — it's designed for developers wh
 
 ## Prerequisites
 
-- AWS account with CDK bootstrapped
+- AWS account with CDK bootstrapped (AdministratorAccess recommended for CDK bootstrap)
 - [Tailscale](https://login.tailscale.com/start) account (free tier)
 - Syncthing installed on each client PC
 - Node.js 18+
@@ -106,14 +105,21 @@ quietsync is not the cheapest storage option — it's designed for developers wh
 
 ### 1. Tailscale preparation
 
-Create an OAuth client in [Tailscale Admin Console](https://login.tailscale.com/admin/settings/keys) (Settings > OAuth clients, scope: `devices:write`).
+Create a [Tailscale](https://login.tailscale.com/start) account if you don't have one.
 
-Add to your Tailscale ACL:
+Add a `tagOwners` entry to your Tailscale ACL. Go to the [Access controls](https://login.tailscale.com/admin/acls/file) page, switch to JSON editor, and add the following to the top-level JSON object (uncomment the existing `tagOwners` template if present):
+
 ```json
 "tagOwners": {
   "tag:quietsync-relay": ["autogroup:admin"]
 }
 ```
+
+Create an OAuth client in [Tailscale Admin Console](https://login.tailscale.com/admin/settings/oauth) (Tailnet Settings > Trust credentials). Required scopes:
+- **Devices Core:** Write
+- **Auth keys:** Write
+
+Set the tag to `tag:quietsync-relay`.
 
 Store credentials in AWS:
 ```bash
@@ -141,9 +147,11 @@ After deploy, trigger initial auth key rotation:
 aws lambda invoke --function-name <RotationFunctionName from output> /dev/stdout
 ```
 
-### 3. Initialize client PCs
+Wait a few minutes for the EC2 relay to complete its setup.
 
-On each PC, install Tailscale and Syncthing, then:
+### 3. Set up the first PC
+
+On the first PC, install Tailscale and Syncthing, then:
 
 ```bash
 # Authenticate Tailscale (browser login, one-time)
@@ -152,36 +160,34 @@ sudo tailscale up
 # Install quietsync CLI
 cd cli && npm install && npm run build && npm link
 
-# Get the relay's Device ID (from EC2 setup log or Syncthing GUI)
-# Initialize quietsync
-quietsync init <RELAY-DEVICE-ID> --relay-address tcp://100.x.x.x:22000
+# Set up quietsync (fetches relay info from AWS automatically)
+quietsync setup --aws-profile <profile> --aws-region <region>
 ```
 
-If relay-side encryption is enabled in your master config, set the password during init:
-```bash
-quietsync init <RELAY-DEVICE-ID> --relay-address tcp://100.x.x.x:22000 \
-  --encryption-password "your-secret-password"
-```
-
-### 4. Add folders
-
-Once the meta folder syncs (check via `quietsync status`):
+### 4. Attach folders
 
 ```bash
-# See available folders
+# Attach a folder (registers in master config and maps to local path)
+quietsync attach my-project ~/projects/my-project --stignore "node_modules,dist,.git"
+
+# Check sync status
 quietsync status
-
-# Map a folder to a local path
-quietsync add my-project ~/projects/my-project
-
-# Each PC can use different local paths
-# PC-A: quietsync add my-project ~/projects/my-project
-# PC-B: quietsync add my-project ~/work/my-project
 ```
 
-If encryption is enabled and no password is configured yet, you will be prompted to enter one. You can also pass it explicitly:
+### 5. Connect additional PCs
+
+On each additional PC:
+
 ```bash
-quietsync add my-project ~/projects/my-project --encryption-password "your-secret-password"
+sudo tailscale up
+cd cli && npm install && npm run build && npm link
+
+# Connect to the relay (master config syncs automatically)
+quietsync connect --aws-profile <profile> --aws-region <region>
+
+# Wait for master config to sync, then attach folders
+quietsync status
+quietsync attach my-project ~/work/my-project
 ```
 
 ## Storage Modes
@@ -265,30 +271,19 @@ graph LR
 - The encryption password is set on each client PC and never sent to the relay
 - The encryption key is derived from the folder ID + password
 - All client PCs must use the **same password**
-- The password is stored locally in `~/.config/quietsync/local-config.json`
+- The password is stored locally in `~/.quietsync/local-config.json`
 
 ### Enabling encryption
 
-Set `"encryption": true` in master-config.json on the relay:
-
-```json
-{
-  "version": 1,
-  "relayDeviceId": "...",
-  "relayAddress": "tcp://100.x.x.x:22000",
-  "encryption": true,
-  "folders": [...]
-}
-```
-
-Then set the password on each client PC:
+Set the password during setup or connect:
 
 ```bash
-# During init
-quietsync init <RELAY-DEVICE-ID> --encryption-password "your-secret-password"
+quietsync setup --encryption-password "your-secret-password" --aws-profile ...
+```
 
-# Or during add (prompted interactively if not set)
-quietsync add my-project ~/projects/my-project
+Or when attaching a folder (prompted interactively if not set):
+```bash
+quietsync attach my-project ~/projects/my-project
 ```
 
 > **Warning:** If you lose the encryption password and all client PCs are lost, the data on the relay is **unrecoverable**. Local files on each client PC remain in plaintext and are unaffected.
@@ -297,54 +292,24 @@ quietsync add my-project ~/projects/my-project
 
 | Command | Description |
 |---|---|
-| `quietsync init <device-id>` | Initialize on this machine (one-time) |
+| `quietsync setup` | Set up the first machine (fetches relay info, creates master config) |
+| `quietsync connect` | Connect an additional machine (fetches relay info, syncs master config) |
+| `quietsync attach <id> <path>` | Attach a folder to a local directory (auto-registers if new) |
+| `quietsync detach <id>` | Detach a folder from this machine (local files are preserved) |
 | `quietsync status` | Show all folders and their sync state |
-| `quietsync add <id> <path>` | Map a folder to a local directory |
-| `quietsync remove <id>` | Remove a folder mapping (preserves local data) |
-| `quietsync sync` | Reconcile all mappings with Syncthing |
+| `quietsync recover` | Re-register all folder mappings in Syncthing (disaster recovery) |
 | `quietsync conflicts` | List sync conflict files across all folders |
 
 ### Notable options
 
 | Option | Commands | Description |
 |---|---|---|
-| `--encryption-password <pw>` | `init`, `add` | Set the relay-side encryption password |
-| `--relay-address <addr>` | `init` | Relay Syncthing address (`tcp://ip:port`) |
-| `--api-key <key>` | `init` | Syncthing API key (auto-detected by default) |
-| `--force` | `init`, `add`, `remove` | Overwrite existing configuration |
-
-## Master Config
-
-The master config (`master-config.json`) defines all sync folders and lives on the EC2 relay. It's distributed to clients via a special Syncthing meta folder.
-
-```json
-{
-  "version": 1,
-  "relayDeviceId": "XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX",
-  "relayAddress": "tcp://100.x.x.x:22000",
-  "storageType": "s3",
-  "encryption": true,
-  "folders": [
-    {
-      "id": "my-project",
-      "label": "My Project",
-      "stignore": ["node_modules", "dist", ".next"]
-    }
-  ]
-}
-```
-
-| Field | Type | Description |
-|---|---|---|
-| `version` | number | Config version (currently `1`) |
-| `relayDeviceId` | string | Syncthing Device ID of the EC2 relay |
-| `relayAddress` | string | Syncthing listen address of the relay |
-| `storageType` | `"ebs"` \| `"s3"`? | Relay storage backend (default: `"ebs"`) |
-| `encryption` | boolean? | Enable relay-side encryption (default: `false`, **required** when `storageType` is `"s3"`) |
-| `folders[].id` | string | Unique folder identifier |
-| `folders[].label` | string | Display name |
-| `folders[].description` | string? | Optional description |
-| `folders[].stignore` | string[]? | Patterns for `.stignore` file |
+| `--aws-profile <profile>` | `setup`, `connect` | AWS profile name for SSM access |
+| `--aws-region <region>` | `setup`, `connect` | AWS region |
+| `--encryption-password <pw>` | `setup`, `connect`, `attach` | Set the relay-side encryption password |
+| `--stignore <patterns>` | `attach` | Comma-separated .stignore patterns for new folders |
+| `--label <label>` | `attach` | Display name for new folders |
+| `--force` | `setup`, `connect`, `attach`, `detach` | Overwrite existing configuration |
 
 ## Disaster Recovery
 
@@ -354,15 +319,15 @@ The master config (`master-config.json`) defines all sync folders and lives on t
 |---|---|---|
 | EBS corruption | Restore from daily snapshot | None |
 | EC2 instance lost | `cdk deploy` — certs restored from S3, same Device ID | None (auto-reconnect) |
-| S3 (certs) + snapshots lost | `cdk deploy` — new Device ID | `quietsync init --force` |
+| S3 (certs) + snapshots lost | `cdk deploy` — new Device ID | `quietsync setup --force` |
 
 ### S3 mode
 
 | Scenario | Recovery | Client action |
 |---|---|---|
 | EC2 instance lost | `cdk deploy` — certs restored from S3, data intact in S3 | None (auto-reconnect) |
-| S3 data bucket lost | Data lost; re-sync from client PCs | `quietsync sync` |
-| S3 (certs) bucket lost | `cdk deploy` — new Device ID, data bucket unaffected | `quietsync init --force` |
+| S3 data bucket lost | Data lost; re-sync from client PCs | `quietsync recover` |
+| S3 (certs) bucket lost | `cdk deploy` — new Device ID, data bucket unaffected | `quietsync setup --force` |
 
 ## Project Structure
 
@@ -377,9 +342,10 @@ quietsync/
 ├── cli/
 │   └── src/
 │       ├── index.ts              # CLI entry (commander)
-│       ├── commands/             # init, status, add, remove, sync, conflicts
+│       ├── commands/             # setup, connect, attach, detach, recover, status, conflicts
 │       ├── config/               # Master/local config management
 │       ├── syncthing/            # Syncthing REST API client
+│       ├── aws/                  # AWS SSM integration
 │       └── helpers.ts            # Utilities (atomic writes, password prompt)
 ├── cdk.json
 └── package.json

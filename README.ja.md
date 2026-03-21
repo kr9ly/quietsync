@@ -38,9 +38,8 @@ quietsyncは、クラウド同期サービスとセルフホストソリュー�
 - **非同期同期** — EC2リレーが常にデータを保持し、次にオンラインになったマシンが取得可能
 - **ゼロトラストネットワーキング** — Tailscale (WireGuard) + Syncthing (TLS) の二重暗号化、公開ポートなし
 - **リレー側暗号化（検閲耐性）** — Syncthingの Untrusted Device 機能によるオプションのエンドツーエンド暗号化。リレーは暗号化されたデータのみを保存し、AWSレベルの検閲や法的開示要請からデータを保護
-- **Infrastructure as Code** — AWSスタック全体をCDKで管理（`npx cdk deploy`）
-- **宣言的フォルダ管理** — マスター設定でフォルダを定義、各PCがローカルパスにマッピング
 - **柔軟なストレージバックエンド** — EBS（低レイテンシ、シンプル）とS3（大容量で低コスト、暗号化強制）を選択可能
+- **Infrastructure as Code** — AWSスタック全体をCDKで管理（`npx cdk deploy`）
 - **自己修復** — Syncthing証明書をS3にバックアップ（再構築してもDevice IDを維持）、EBSの日次スナップショット
 - **ヘルスモニタリング** — ディスク/メモリ/プロセスを15分ごとにチェック、CloudWatch Alarm、メールアラート
 - **コンフリクト検出** — `quietsync conflicts` でSyncthingのコンフリクトファイルを一覧表示
@@ -97,7 +96,7 @@ quietsyncは最安のストレージではありません — プロジェクト
 
 ## 前提条件
 
-- CDKブートストラップ済みのAWSアカウント
+- CDKブートストラップ済みのAWSアカウント（CDKブートストラップにはAdministratorAccess推奨）
 - [Tailscale](https://login.tailscale.com/start) アカウント（無料プラン可）
 - 各クライアントPCにSyncthingがインストール済み
 - Node.js 18+
@@ -106,14 +105,21 @@ quietsyncは最安のストレージではありません — プロジェクト
 
 ### 1. Tailscaleの準備
 
-[Tailscale Admin Console](https://login.tailscale.com/admin/settings/keys)（Settings > OAuth clients、スコープ: `devices:write`）でOAuthクライアントを作成。
+[Tailscale](https://login.tailscale.com/start) アカウントを作成します（未作成の場合）。
 
-Tailscale ACLに追加:
+Tailscale ACLに `tagOwners` を追加します。[Access controls](https://login.tailscale.com/admin/acls/file) ページでJSON editorに切り替え、トップレベルのJSONオブジェクトに以下を追加してください（既存の `tagOwners` テンプレートがコメントアウトされている場合はそれを有効化）:
+
 ```json
 "tagOwners": {
   "tag:quietsync-relay": ["autogroup:admin"]
 }
 ```
+
+[Tailscale Admin Console](https://login.tailscale.com/admin/settings/oauth)（Tailnet Settings > Trust credentials）でOAuthクライアントを作成。必要なスコープ:
+- **Devices Core:** Write
+- **Auth keys:** Write
+
+タグに `tag:quietsync-relay` を設定。
 
 認証情報をAWSに保存:
 ```bash
@@ -141,9 +147,11 @@ npx cdk deploy -c alertEmail=you@example.com -c storageType=s3
 aws lambda invoke --function-name <RotationFunctionName from output> /dev/stdout
 ```
 
-### 3. クライアントPCの初期化
+EC2リレーのセットアップ完了まで数分待ちます。
 
-各PCにTailscaleとSyncthingをインストールし、以下を実行:
+### 3. 最初のPCのセットアップ
+
+最初のPCにTailscaleとSyncthingをインストールし、以下を実行:
 
 ```bash
 # Tailscaleの認証（ブラウザログイン、初回のみ）
@@ -152,36 +160,34 @@ sudo tailscale up
 # quietsync CLIのインストール
 cd cli && npm install && npm run build && npm link
 
-# リレーのDevice IDを取得（EC2セットアップログまたはSyncthing GUIから）
-# quietsyncの初期化
-quietsync init <RELAY-DEVICE-ID> --relay-address tcp://100.x.x.x:22000
+# quietsyncのセットアップ（リレー情報はAWSから自動取得）
+quietsync setup --aws-profile <profile> --aws-region <region>
 ```
 
-マスター設定でリレー側暗号化が有効な場合、初期化時にパスワードを設定:
-```bash
-quietsync init <RELAY-DEVICE-ID> --relay-address tcp://100.x.x.x:22000 \
-  --encryption-password "your-secret-password"
-```
-
-### 4. フォルダの追加
-
-メタフォルダが同期されたら（`quietsync status` で確認）:
+### 4. フォルダの接続
 
 ```bash
-# 利用可能なフォルダを確認
+# フォルダを接続（マスター設定に自動登録 + ローカルパスにマッピング）
+quietsync attach my-project ~/projects/my-project --stignore "node_modules,dist,.git"
+
+# 同期状態を確認
 quietsync status
-
-# フォルダをローカルパスにマッピング
-quietsync add my-project ~/projects/my-project
-
-# 各PCで異なるローカルパスを使用可能
-# PC-A: quietsync add my-project ~/projects/my-project
-# PC-B: quietsync add my-project ~/work/my-project
 ```
 
-暗号化が有効でパスワード未設定の場合、対話的に入力を求められます。明示的に渡すこともできます:
+### 5. 追加PCの接続
+
+追加の各PCで:
+
 ```bash
-quietsync add my-project ~/projects/my-project --encryption-password "your-secret-password"
+sudo tailscale up
+cd cli && npm install && npm run build && npm link
+
+# リレーに接続（マスター設定は自動同期）
+quietsync connect --aws-profile <profile> --aws-region <region>
+
+# マスター設定の同期を待ってからフォルダを接続
+quietsync status
+quietsync attach my-project ~/work/my-project
 ```
 
 ## ストレージモード
@@ -266,30 +272,19 @@ graph LR
 - 暗号化パスワードは各クライアントPCで設定され、リレーには送信されない
 - 暗号鍵はフォルダID + パスワードから導出される
 - 全クライアントPCで**同じパスワード**を使用する必要がある
-- パスワードはローカルの `~/.config/quietsync/local-config.json` にのみ保存される
+- パスワードはローカルの `~/.quietsync/local-config.json` にのみ保存される
 
 ### 暗号化の有効化
 
-リレー上の master-config.json に `"encryption": true` を設定:
-
-```json
-{
-  "version": 1,
-  "relayDeviceId": "...",
-  "relayAddress": "tcp://100.x.x.x:22000",
-  "encryption": true,
-  "folders": [...]
-}
-```
-
-各クライアントPCでパスワードを設定:
+セットアップ時またはコネクト時にパスワードを設定:
 
 ```bash
-# 初期化時に設定
-quietsync init <RELAY-DEVICE-ID> --encryption-password "your-secret-password"
+quietsync setup --encryption-password "your-secret-password" --aws-profile ...
+```
 
-# または add 時に設定（未設定なら対話的に入力を求められる）
-quietsync add my-project ~/projects/my-project
+またはフォルダ接続時に設定（未設定なら対話的に入力を求められる）:
+```bash
+quietsync attach my-project ~/projects/my-project
 ```
 
 > **警告:** 暗号化パスワードを紛失し、全てのクライアントPCも失われた場合、リレー上のデータは**復元不可能**です。各クライアントPCのローカルファイルは平文のまま保持されるため影響を受けません。
@@ -298,54 +293,24 @@ quietsync add my-project ~/projects/my-project
 
 | コマンド | 説明 |
 |---|---|
-| `quietsync init <device-id>` | このマシンで初期化（初回のみ） |
+| `quietsync setup` | 最初のマシンをセットアップ（リレー情報取得、マスター設定作成） |
+| `quietsync connect` | 追加マシンを接続（リレー情報取得、マスター設定は自動同期） |
+| `quietsync attach <id> <path>` | フォルダをローカルディレクトリに接続（未登録なら自動登録） |
+| `quietsync detach <id>` | フォルダをこのマシンから切断（ローカルファイルは保持） |
 | `quietsync status` | 全フォルダの同期状態を表示 |
-| `quietsync add <id> <path>` | フォルダをローカルディレクトリにマッピング |
-| `quietsync remove <id>` | フォルダマッピングを削除（ローカルデータは保持） |
-| `quietsync sync` | 全マッピングをSyncthing設定と同期 |
+| `quietsync recover` | 全フォルダマッピングをSyncthingに再登録（障害復旧） |
 | `quietsync conflicts` | 全フォルダのコンフリクトファイルを一覧表示 |
 
 ### 主要なオプション
 
 | オプション | 対象コマンド | 説明 |
 |---|---|---|
-| `--encryption-password <pw>` | `init`, `add` | リレー側暗号化パスワードの設定 |
-| `--relay-address <addr>` | `init` | リレーのSyncthingアドレス (`tcp://ip:port`) |
-| `--api-key <key>` | `init` | Syncthing APIキー（デフォルトは自動検出） |
-| `--force` | `init`, `add`, `remove` | 既存設定の上書き |
-
-## マスター設定
-
-マスター設定（`master-config.json`）は全同期フォルダを定義し、EC2リレー上に置かれます。専用のSyncthingメタフォルダ経由でクライアントに配布されます。
-
-```json
-{
-  "version": 1,
-  "relayDeviceId": "XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX",
-  "relayAddress": "tcp://100.x.x.x:22000",
-  "storageType": "s3",
-  "encryption": true,
-  "folders": [
-    {
-      "id": "my-project",
-      "label": "My Project",
-      "stignore": ["node_modules", "dist", ".next"]
-    }
-  ]
-}
-```
-
-| フィールド | 型 | 説明 |
-|---|---|---|
-| `version` | number | 設定バージョン（現在 `1`） |
-| `relayDeviceId` | string | EC2リレーのSyncthing Device ID |
-| `relayAddress` | string | リレーのSyncthingリッスンアドレス |
-| `storageType` | `"ebs"` \| `"s3"`? | リレーのストレージバックエンド（デフォルト: `"ebs"`） |
-| `encryption` | boolean? | リレー側暗号化の有効化（デフォルト: `false`、`storageType` が `"s3"` の場合は**必須**） |
-| `folders[].id` | string | フォルダの一意識別子 |
-| `folders[].label` | string | 表示名 |
-| `folders[].description` | string? | 任意の説明 |
-| `folders[].stignore` | string[]? | `.stignore` ファイルのパターン |
+| `--aws-profile <profile>` | `setup`, `connect` | SSMアクセス用のAWSプロファイル名 |
+| `--aws-region <region>` | `setup`, `connect` | AWSリージョン |
+| `--encryption-password <pw>` | `setup`, `connect`, `attach` | リレー側暗号化パスワードの設定 |
+| `--stignore <patterns>` | `attach` | 新規フォルダのカンマ区切り.stignoreパターン |
+| `--label <label>` | `attach` | 新規フォルダの表示名 |
+| `--force` | `setup`, `connect`, `attach`, `detach` | 既存設定の上書き |
 
 ## 障害復旧
 
@@ -355,15 +320,15 @@ quietsync add my-project ~/projects/my-project
 |---|---|---|
 | EBS破損 | 日次スナップショットから復元 | なし |
 | EC2インスタンス喪失 | `cdk deploy` — 証明書はS3から復元、同一Device ID | なし（自動再接続） |
-| S3（証明書）+ スナップショット喪失 | `cdk deploy` — 新規Device ID | `quietsync init --force` |
+| S3（証明書）+ スナップショット喪失 | `cdk deploy` — 新規Device ID | `quietsync setup --force` |
 
 ### S3モード
 
 | シナリオ | 復旧方法 | クライアント側の対応 |
 |---|---|---|
 | EC2インスタンス喪失 | `cdk deploy` — 証明書はS3から復元、データはS3に保持 | なし（自動再接続） |
-| S3データバケット喪失 | データ喪失、クライアントPCから再同期 | `quietsync sync` |
-| S3（証明書）バケット喪失 | `cdk deploy` — 新規Device ID、データバケットは影響なし | `quietsync init --force` |
+| S3データバケット喪失 | データ喪失、クライアントPCから再同期 | `quietsync recover` |
+| S3（証明書）バケット喪失 | `cdk deploy` — 新規Device ID、データバケットは影響なし | `quietsync setup --force` |
 
 ## プロジェクト構成
 
@@ -378,9 +343,10 @@ quietsync/
 ├── cli/
 │   └── src/
 │       ├── index.ts              # CLIエントリ（commander）
-│       ├── commands/             # init, status, add, remove, sync, conflicts
+│       ├── commands/             # setup, connect, attach, detach, recover, status, conflicts
 │       ├── config/               # マスター/ローカル設定管理
 │       ├── syncthing/            # Syncthing REST APIクライアント
+│       ├── aws/                  # AWS SSM連携
 │       └── helpers.ts            # ユーティリティ（アトミック書き込み、パスワードプロンプト）
 ├── cdk.json
 └── package.json
