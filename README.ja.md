@@ -40,7 +40,7 @@ quietsyncは、クラウド同期サービスとセルフホストソリュー�
 - **リレー側暗号化（検閲耐性）** — Syncthingの Untrusted Device 機能によるオプションのエンドツーエンド暗号化。リレーは暗号化されたデータのみを保存し、AWSレベルの検閲や法的開示要請からデータを保護
 - **柔軟なストレージバックエンド** — EBS（低レイテンシ、シンプル）とS3（大容量で低コスト、暗号化強制）を選択可能
 - **Infrastructure as Code** — AWSスタック全体をCDKで管理（`npx cdk deploy`）
-- **自己修復** — Syncthing証明書をS3にバックアップ（再構築してもDevice IDを維持）、EBSの日次スナップショット
+- **自己修復** — EBSの日次スナップショット、`--force` による安全なリレー再構築（旧デバイスの自動削除、ファイル削除なし）
 - **ヘルスモニタリング** — ディスク/メモリ/プロセスを15分ごとにチェック、CloudWatch Alarm、メールアラート
 - **コンフリクト検出** — `quietsync conflicts` でSyncthingのコンフリクトファイルを一覧表示
 - **Tailscale auth keyローテーション** — LambdaがOAuth経由で毎日キーを更新、静的シークレット不要
@@ -160,8 +160,16 @@ sudo tailscale up
 # quietsync CLIのインストール
 cd cli && npm install && npm run build && npm link
 
+# Syncthingを起動（quietsyncが管理）
+quietsync start
+
 # quietsyncのセットアップ（リレー情報はAWSから自動取得）
 quietsync setup --aws-profile <profile> --aws-region <region>
+```
+
+`.bashrc` に追加して自動起動を設定:
+```bash
+echo 'quietsync start' >> ~/.bashrc
 ```
 
 ### 4. フォルダの接続
@@ -182,6 +190,8 @@ quietsync status
 sudo tailscale up
 cd cli && npm install && npm run build && npm link
 
+quietsync start
+
 # リレーに接続（マスター設定は自動同期）
 quietsync connect --aws-profile <profile> --aws-region <region>
 
@@ -189,6 +199,8 @@ quietsync connect --aws-profile <profile> --aws-region <region>
 quietsync status
 quietsync attach my-project ~/work/my-project
 ```
+
+このマシンでも `.bashrc` に `quietsync start` を追加してください。
 
 ## ストレージモード
 
@@ -293,6 +305,8 @@ quietsync attach my-project ~/projects/my-project
 
 | コマンド | 説明 |
 |---|---|
+| `quietsync start` | Syncthingをバックグラウンドで起動（冪等、`.bashrc` に追加可能） |
+| `quietsync stop` | quietsyncが管理するSyncthingを停止 |
 | `quietsync setup` | 最初のマシンをセットアップ（リレー情報取得、マスター設定作成） |
 | `quietsync connect` | 追加マシンを接続（リレー情報取得、マスター設定は自動同期） |
 | `quietsync attach <id> <path>` | フォルダをローカルディレクトリに接続（未登録なら自動登録） |
@@ -310,7 +324,7 @@ quietsync attach my-project ~/projects/my-project
 | `--encryption-password <pw>` | `setup`, `connect`, `attach` | リレー側暗号化パスワードの設定 |
 | `--stignore <patterns>` | `attach` | 新規フォルダのカンマ区切り.stignoreパターン |
 | `--label <label>` | `attach` | 新規フォルダの表示名 |
-| `--force` | `setup`, `connect`, `attach`, `detach` | 既存設定の上書き |
+| `--force` | `setup`, `connect`, `attach`, `detach` | 再初期化（旧リレーデバイスの削除、フォルダデバイスリストの更新） |
 
 ## 障害復旧
 
@@ -319,16 +333,16 @@ quietsync attach my-project ~/projects/my-project
 | シナリオ | 復旧方法 | クライアント側の対応 |
 |---|---|---|
 | EBS破損 | 日次スナップショットから復元 | なし |
-| EC2インスタンス喪失 | `cdk deploy` — 証明書はS3から復元、同一Device ID | なし（自動再接続） |
-| S3（証明書）+ スナップショット喪失 | `cdk deploy` — 新規Device ID | `quietsync setup --force` |
+| EC2インスタンス喪失 | `cdk deploy`（新規Device ID） | 各PCで `quietsync setup --force` または `connect --force` |
 
 ### S3モード
 
 | シナリオ | 復旧方法 | クライアント側の対応 |
 |---|---|---|
-| EC2インスタンス喪失 | `cdk deploy` — 証明書はS3から復元、データはS3に保持 | なし（自動再接続） |
+| EC2インスタンス喪失 | `cdk deploy`（新規Device ID、データはS3に保持） | 各PCで `quietsync setup --force` または `connect --force` |
 | S3データバケット喪失 | データ喪失、クライアントPCから再同期 | `quietsync recover` |
-| S3（証明書）バケット喪失 | `cdk deploy` — 新規Device ID、データバケットは影響なし | `quietsync setup --force` |
+
+`--force` はローカルSyncthingから旧リレーデバイスを自動削除し、全フォルダのデバイスリストを新リレーに更新します。Syncthingは新Device IDを初回接続として扱い、ファイル削除ではなくマージを行うため、ファイル削除の伝播を防ぎます。
 
 ## プロジェクト構成
 
@@ -343,7 +357,7 @@ quietsync/
 ├── cli/
 │   └── src/
 │       ├── index.ts              # CLIエントリ（commander）
-│       ├── commands/             # setup, connect, attach, detach, recover, status, conflicts
+│       ├── commands/             # start, stop, setup, connect, attach, detach, recover, status, conflicts
 │       ├── config/               # マスター/ローカル設定管理
 │       ├── syncthing/            # Syncthing REST APIクライアント
 │       ├── aws/                  # AWS SSM連携

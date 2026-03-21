@@ -40,7 +40,7 @@ quietsync bridges the gap between cloud sync services and self-hosted solutions:
 - **Relay-side encryption (censorship resistance)** — optional end-to-end encryption using Syncthing's Untrusted Device feature; the relay stores only encrypted blobs, protecting data from AWS-level inspection and legal disclosure requests
 - **Flexible storage backends** — choose between EBS (low latency, simple) or S3 (cost-effective at scale, encryption enforced)
 - **Infrastructure as Code** — entire AWS stack managed with CDK (`npx cdk deploy`)
-- **Self-healing** — Syncthing certificates backed up to S3 (preserves Device ID across rebuilds), daily EBS snapshots
+- **Self-healing** — daily EBS snapshots, safe relay rebuild via `--force` (automatic old device cleanup, no file deletion)
 - **Health monitoring** — disk/memory/process checks every 15 min, CloudWatch Alarm, email alerts
 - **Conflict detection** — `quietsync conflicts` finds and lists Syncthing conflict files
 - **Tailscale auth key rotation** — Lambda rotates keys daily via OAuth, no static secrets
@@ -160,8 +160,16 @@ sudo tailscale up
 # Install quietsync CLI
 cd cli && npm install && npm run build && npm link
 
+# Start Syncthing (managed by quietsync)
+quietsync start
+
 # Set up quietsync (fetches relay info from AWS automatically)
 quietsync setup --aws-profile <profile> --aws-region <region>
+```
+
+Add `quietsync start` to your `.bashrc` for automatic startup:
+```bash
+echo 'quietsync start' >> ~/.bashrc
 ```
 
 ### 4. Attach folders
@@ -182,6 +190,8 @@ On each additional PC:
 sudo tailscale up
 cd cli && npm install && npm run build && npm link
 
+quietsync start
+
 # Connect to the relay (master config syncs automatically)
 quietsync connect --aws-profile <profile> --aws-region <region>
 
@@ -189,6 +199,8 @@ quietsync connect --aws-profile <profile> --aws-region <region>
 quietsync status
 quietsync attach my-project ~/work/my-project
 ```
+
+Add `quietsync start` to your `.bashrc` on this machine as well.
 
 ## Storage Modes
 
@@ -292,6 +304,8 @@ quietsync attach my-project ~/projects/my-project
 
 | Command | Description |
 |---|---|
+| `quietsync start` | Start Syncthing in the background (idempotent, safe for `.bashrc`) |
+| `quietsync stop` | Stop the Syncthing instance managed by quietsync |
 | `quietsync setup` | Set up the first machine (fetches relay info, creates master config) |
 | `quietsync connect` | Connect an additional machine (fetches relay info, syncs master config) |
 | `quietsync attach <id> <path>` | Attach a folder to a local directory (auto-registers if new) |
@@ -309,7 +323,7 @@ quietsync attach my-project ~/projects/my-project
 | `--encryption-password <pw>` | `setup`, `connect`, `attach` | Set the relay-side encryption password |
 | `--stignore <patterns>` | `attach` | Comma-separated .stignore patterns for new folders |
 | `--label <label>` | `attach` | Display name for new folders |
-| `--force` | `setup`, `connect`, `attach`, `detach` | Overwrite existing configuration |
+| `--force` | `setup`, `connect`, `attach`, `detach` | Reinitialize (removes old relay device, updates folder device lists) |
 
 ## Disaster Recovery
 
@@ -318,16 +332,16 @@ quietsync attach my-project ~/projects/my-project
 | Scenario | Recovery | Client action |
 |---|---|---|
 | EBS corruption | Restore from daily snapshot | None |
-| EC2 instance lost | `cdk deploy` — certs restored from S3, same Device ID | None (auto-reconnect) |
-| S3 (certs) + snapshots lost | `cdk deploy` — new Device ID | `quietsync setup --force` |
+| EC2 instance lost | `cdk deploy` (new Device ID) | `quietsync setup --force` or `connect --force` on each PC |
 
 ### S3 mode
 
 | Scenario | Recovery | Client action |
 |---|---|---|
-| EC2 instance lost | `cdk deploy` — certs restored from S3, data intact in S3 | None (auto-reconnect) |
+| EC2 instance lost | `cdk deploy` (new Device ID, data intact in S3) | `quietsync setup --force` or `connect --force` on each PC |
 | S3 data bucket lost | Data lost; re-sync from client PCs | `quietsync recover` |
-| S3 (certs) bucket lost | `cdk deploy` — new Device ID, data bucket unaffected | `quietsync setup --force` |
+
+`--force` automatically removes the old relay device from local Syncthing and updates all folder device lists to the new relay. This prevents file deletion propagation — Syncthing treats the new Device ID as a first-time connection and merges files instead of syncing deletions.
 
 ## Project Structure
 
@@ -342,7 +356,7 @@ quietsync/
 ├── cli/
 │   └── src/
 │       ├── index.ts              # CLI entry (commander)
-│       ├── commands/             # setup, connect, attach, detach, recover, status, conflicts
+│       ├── commands/             # start, stop, setup, connect, attach, detach, recover, status, conflicts
 │       ├── config/               # Master/local config management
 │       ├── syncthing/            # Syncthing REST API client
 │       ├── aws/                  # AWS SSM integration
