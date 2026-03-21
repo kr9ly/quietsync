@@ -333,7 +333,67 @@ aws ssm put-parameter \
   --overwrite \
   --region "$REGION"
 
+# --- Discovery endpoint for CLI clients ---
+mkdir -p /opt/quietsync
+cat > /opt/quietsync/relay-info.json << RELAYINFO
+{
+  "deviceId": "${DEVICE_ID}",
+  "address": "tcp://${TAILSCALE_IP}:22000",
+  "syncthingApiKey": "${SYNCTHING_API_KEY}"
+}
+RELAYINFO
+
+install -m 755 /dev/stdin /usr/local/bin/quietsync-discovery << 'DISCOVERY'
+#!/usr/bin/env python3
+"""Minimal HTTP server that serves relay info on port 8385 (Tailscale only)."""
+import http.server
+import sys
+
+RELAY_INFO_PATH = "/opt/quietsync/relay-info.json"
+BIND_ADDR = sys.argv[1] if len(sys.argv) > 1 else "0.0.0.0"
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/relay-info":
+            self.send_error(404)
+            return
+        try:
+            with open(RELAY_INFO_PATH, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except FileNotFoundError:
+            self.send_error(503, "Relay info not ready")
+
+    def log_message(self, format, *args):
+        pass  # suppress access logs
+
+http.server.HTTPServer((BIND_ADDR, 8385), Handler).serve_forever()
+DISCOVERY
+
+cat > /etc/systemd/system/quietsync-discovery.service << UNIT
+[Unit]
+Description=QuietSync Relay Discovery Endpoint
+After=network.target tailscaled.service syncthing.service
+Wants=tailscaled.service
+
+[Service]
+ExecStart=/usr/local/bin/quietsync-discovery ${TAILSCALE_IP}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now quietsync-discovery
+
 echo "=== Setup completed at $(date) ==="
 echo "Tailscale IP: $TAILSCALE_IP"
 echo "Syncthing Device ID: $DEVICE_ID"
 echo "Syncthing GUI: http://${TAILSCALE_IP}:8384"
+echo "Discovery endpoint: http://${TAILSCALE_IP}:8385/relay-info"

@@ -22,7 +22,7 @@ program
 program
   .command("setup")
   .description(
-    "Set up quietsync on the first machine (fetches relay info, creates master config)"
+    "Set up quietsync on the first machine (discovers relay via Tailscale, creates master config)"
   )
   .option("--api-key <key>", "Syncthing API key (auto-detected by default)")
   .option("--url <url>", "Syncthing URL", DEFAULT_SYNCTHING_URL)
@@ -30,15 +30,13 @@ program
     "--encryption-password <password>",
     "Password for relay-side encryption (stored locally only)"
   )
-  .option("--aws-profile <profile>", "AWS profile name")
-  .option("--aws-region <region>", "AWS region")
   .option("--force", "Reinitialize even if already configured", false)
   .action(setupCommand);
 
 program
   .command("connect")
   .description(
-    "Connect an additional machine (fetches relay info, master config syncs from relay)"
+    "Connect an additional machine (discovers relay via Tailscale, master config syncs from relay)"
   )
   .option("--api-key <key>", "Syncthing API key (auto-detected by default)")
   .option("--url <url>", "Syncthing URL", DEFAULT_SYNCTHING_URL)
@@ -46,8 +44,6 @@ program
     "--encryption-password <password>",
     "Password for relay-side encryption (stored locally only)"
   )
-  .option("--aws-profile <profile>", "AWS profile name")
-  .option("--aws-region <region>", "AWS region")
   .option("--force", "Reinitialize even if already configured", false)
   .action(connectCommand);
 

@@ -12,9 +12,9 @@ import {
 } from "../config/constants.js";
 import { CliError } from "../errors.js";
 import { ensureDir } from "../helpers.js";
-import { fetchRelayInfo, AwsOptions } from "../aws/ssm.js";
+import { discoverRelay } from "../relay/discovery.js";
 
-interface ConnectOptions extends AwsOptions {
+interface ConnectOptions {
   apiKey?: string;
   url?: string;
   encryptionPassword?: string;
@@ -34,9 +34,9 @@ export async function connectCommand(opts: ConnectOptions): Promise<void> {
     }
   }
 
-  // SSMからリレー情報を取得
-  console.log("Fetching relay info from AWS SSM...");
-  const relayInfo = await fetchRelayInfo(opts);
+  // Tailscale経由でリレーを検出
+  console.log("Discovering relay on Tailscale network...");
+  const relayInfo = await discoverRelay();
   console.log(`  Relay Device ID: ${relayInfo.deviceId}`);
   console.log(`  Relay Address:   ${relayInfo.address}`);
 

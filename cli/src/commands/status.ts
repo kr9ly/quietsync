@@ -1,8 +1,10 @@
 import { loadLocalConfig } from "../config/local.js";
-import { loadMasterConfig } from "../config/master.js";
+import { loadMasterConfig, saveMasterConfig } from "../config/master.js";
 import { DEFAULT_META_PATH } from "../config/constants.js";
 import { scanConflictFiles } from "./conflicts.js";
 import { connectSyncthing } from "../syncthing/connect.js";
+import { discoverRelay } from "../relay/discovery.js";
+import { removeOldRelayDevices } from "../syncthing/cleanup.js";
 
 export async function statusCommand(): Promise<void> {
   const localConfig = await loadLocalConfig();
@@ -18,6 +20,9 @@ export async function statusCommand(): Promise<void> {
     );
     return;
   }
+
+  // リレーの接続状態を確認し、Device IDが変わっていたら自動復旧
+  await checkRelayConnection(client, masterConfig);
 
   // Syncthing上のフォルダ一覧
   const stFolders = await client.getFolders();
@@ -90,4 +95,65 @@ export async function statusCommand(): Promise<void> {
   }
 
   console.log("");
+}
+
+import { SyncthingClient } from "../syncthing/client.js";
+import { MasterConfig } from "../config/types.js";
+
+async function checkRelayConnection(
+  client: SyncthingClient,
+  masterConfig: MasterConfig
+): Promise<void> {
+  let relayInfo;
+  try {
+    relayInfo = await discoverRelay();
+  } catch {
+    console.log("Warning: Cannot reach relay. It may be offline.\n");
+    return;
+  }
+
+  if (relayInfo.deviceId === masterConfig.relayDeviceId) return;
+
+  // Device IDが変わっている → リレーが再構築された → 自動復旧
+  console.log("Relay has been rebuilt (new Device ID detected). Reconnecting...");
+
+  const devices = await client.getDevices();
+  await removeOldRelayDevices(client, devices, relayInfo.deviceId);
+
+  // 新リレーをローカルSyncthingに追加
+  if (!devices.some((d) => d.deviceID === relayInfo.deviceId)) {
+    await client.putDevice({
+      deviceID: relayInfo.deviceId,
+      name: "quietsync-relay",
+      addresses: [relayInfo.address],
+    });
+  }
+
+  // リレー側にこのPCを登録
+  const relayIp = relayInfo.address.replace("tcp://", "").replace(/:.*$/, "");
+  const relayClient = new SyncthingClient(
+    `http://${relayIp}:8384`,
+    relayInfo.syncthingApiKey
+  );
+  try {
+    const localStatus = (await client.getSystemStatus()) as { myID?: string };
+    if (localStatus.myID) {
+      const hostname = (await import("node:os")).hostname();
+      await relayClient.putDevice({
+        deviceID: localStatus.myID,
+        name: hostname,
+        addresses: ["dynamic"],
+        autoAcceptFolders: true,
+      });
+    }
+  } catch {
+    // リレーへの登録失敗は致命的ではない
+  }
+
+  // master configを更新
+  masterConfig.relayDeviceId = relayInfo.deviceId;
+  masterConfig.relayAddress = relayInfo.address;
+  await saveMasterConfig(DEFAULT_META_PATH, masterConfig);
+
+  console.log("Reconnected to new relay automatically.\n");
 }
