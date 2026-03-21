@@ -6,7 +6,7 @@ interface RemoveOptions {
   force: boolean;
 }
 
-export async function removeCommand(
+export async function detachCommand(
   folderId: string,
   opts: RemoveOptions
 ): Promise<void> {

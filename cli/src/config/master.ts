@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { MasterConfig } from "./types.js";
 import { MASTER_CONFIG_FILENAME } from "./constants.js";
 import { ConfigNotFoundError, ConfigParseError } from "../errors.js";
+import { atomicWriteJson } from "../helpers.js";
 
 export async function loadMasterConfig(
   metaFolderPath: string
@@ -14,7 +15,7 @@ export async function loadMasterConfig(
   } catch {
     throw new ConfigNotFoundError(
       filePath,
-      "Run `quietsync init` first, or wait for the meta folder to sync."
+      "Run `quietsync setup` first, or wait for the meta folder to sync."
     );
   }
 
@@ -27,4 +28,12 @@ export async function loadMasterConfig(
   } catch (err) {
     throw new ConfigParseError(filePath, err);
   }
+}
+
+export async function saveMasterConfig(
+  metaFolderPath: string,
+  config: MasterConfig
+): Promise<void> {
+  const filePath = path.join(metaFolderPath, MASTER_CONFIG_FILENAME);
+  await atomicWriteJson(filePath, config);
 }

@@ -1,16 +1,12 @@
 #!/usr/bin/env node
 import { Command } from "commander";
-import { initCommand } from "./commands/init.js";
+import { setupCommand } from "./commands/setup.js";
+import { connectCommand } from "./commands/connect.js";
 import { statusCommand } from "./commands/status.js";
-import { addCommand } from "./commands/add.js";
-import { removeCommand } from "./commands/remove.js";
-import { syncCommand } from "./commands/sync.js";
+import { attachCommand } from "./commands/add.js";
+import { detachCommand } from "./commands/remove.js";
+import { recoverCommand } from "./commands/sync.js";
 import { conflictsCommand } from "./commands/conflicts.js";
-import {
-  masterConfigInitCommand,
-  masterConfigAddFolderCommand,
-} from "./commands/master-config.js";
-import { relayInfoCommand } from "./commands/relay-info.js";
 import { CliError } from "./errors.js";
 import { DEFAULT_SYNCTHING_URL } from "./config/constants.js";
 
@@ -22,20 +18,36 @@ program
   .version("0.1.0");
 
 program
-  .command("init")
-  .description("Initialize quietsync on this machine")
-  .argument("<relay-device-id>", "Syncthing device ID of the EC2 relay")
+  .command("setup")
+  .description(
+    "Set up quietsync on the first machine (fetches relay info, creates master config)"
+  )
   .option("--api-key <key>", "Syncthing API key (auto-detected by default)")
   .option("--url <url>", "Syncthing URL", DEFAULT_SYNCTHING_URL)
-  .option("--relay-address <addr>", "Relay Syncthing address (tcp://ip:port)")
   .option(
     "--encryption-password <password>",
     "Password for relay-side encryption (stored locally only)"
   )
-  .option("--aws-profile <profile>", "AWS profile for relay registration")
-  .option("--aws-region <region>", "AWS region for relay registration")
+  .option("--aws-profile <profile>", "AWS profile name")
+  .option("--aws-region <region>", "AWS region")
   .option("--force", "Reinitialize even if already configured", false)
-  .action(initCommand);
+  .action(setupCommand);
+
+program
+  .command("connect")
+  .description(
+    "Connect an additional machine (fetches relay info, master config syncs from relay)"
+  )
+  .option("--api-key <key>", "Syncthing API key (auto-detected by default)")
+  .option("--url <url>", "Syncthing URL", DEFAULT_SYNCTHING_URL)
+  .option(
+    "--encryption-password <password>",
+    "Password for relay-side encryption (stored locally only)"
+  )
+  .option("--aws-profile <profile>", "AWS profile name")
+  .option("--aws-region <region>", "AWS region")
+  .option("--force", "Reinitialize even if already configured", false)
+  .action(connectCommand);
 
 program
   .command("status")
@@ -43,61 +55,39 @@ program
   .action(statusCommand);
 
 program
-  .command("add")
-  .description("Add a folder mapping")
-  .argument("<folder-id>", "Folder ID from master config")
+  .command("attach")
+  .description("Attach a folder to a local directory (registers in master config if new)")
+  .argument("<folder-id>", "Folder ID")
   .argument("<local-path>", "Local directory path")
+  .option("--label <label>", "Display name for new folder (defaults to folder ID)")
+  .option(
+    "--stignore <patterns>",
+    "Comma-separated .stignore patterns for new folder (e.g. node_modules,dist,.git)"
+  )
   .option(
     "--encryption-password <password>",
     "Password for relay-side encryption (if not set in local config)"
   )
   .option("--force", "Overwrite existing mapping", false)
-  .action(addCommand);
+  .action(attachCommand);
 
 program
-  .command("remove")
-  .description("Remove a folder mapping")
-  .argument("<folder-id>", "Folder ID to remove")
-  .option("--force", "Remove even if not in local config", false)
-  .action(removeCommand);
+  .command("detach")
+  .description("Detach a folder from this machine (local files are preserved)")
+  .argument("<folder-id>", "Folder ID to detach")
+  .option("--force", "Detach even if not in local config", false)
+  .action(detachCommand);
 
 program
-  .command("sync")
-  .description("Reconcile all mappings with Syncthing configuration")
-  .action(syncCommand);
+  .command("recover")
+  .description("Re-register all folder mappings in Syncthing (for disaster recovery)")
+  .action(recoverCommand);
 
 program
   .command("conflicts")
   .description("List all sync conflict files across mapped folders")
   .action(conflictsCommand);
 
-const masterConfig = program
-  .command("master-config")
-  .description("Manage the master configuration");
-
-masterConfig
-  .command("init")
-  .description("Create a new master-config.json in the meta folder")
-  .option("--force", "Overwrite existing master config", false)
-  .action(masterConfigInitCommand);
-
-masterConfig
-  .command("add-folder")
-  .description("Add a folder to the master config")
-  .argument("<folder-id>", "Unique folder identifier")
-  .option("--label <label>", "Display name (defaults to folder ID)")
-  .option(
-    "--stignore <patterns>",
-    "Comma-separated .stignore patterns (e.g. node_modules,dist,.git)"
-  )
-  .action(masterConfigAddFolderCommand);
-
-program
-  .command("relay-info")
-  .description("Get relay Device ID and address from AWS SSM")
-  .option("--profile <profile>", "AWS profile name")
-  .option("--region <region>", "AWS region")
-  .action(relayInfoCommand);
 
 program.parseAsync().catch((err: unknown) => {
   if (err instanceof CliError) {

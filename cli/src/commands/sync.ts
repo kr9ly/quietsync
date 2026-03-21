@@ -4,7 +4,7 @@ import { loadMasterConfig } from "../config/master.js";
 import { CliError } from "../errors.js";
 import { ensureDir } from "../helpers.js";
 
-export async function syncCommand(): Promise<void> {
+export async function recoverCommand(): Promise<void> {
   const localConfig = await loadLocalConfig();
   const masterConfig = await loadMasterConfig(localConfig.metaFolderPath);
   const client = new SyncthingClient(
@@ -25,7 +25,7 @@ export async function syncCommand(): Promise<void> {
     : undefined;
   if (masterConfig.encryption && !encryptionPassword) {
     throw new CliError(
-      "Encryption is enabled but no password is set. Run `quietsync init --encryption-password <password>` or `quietsync add` to set it."
+      "Encryption is enabled but no password is set. Run `quietsync add` with --encryption-password to set it."
     );
   }
 
@@ -79,8 +79,8 @@ export async function syncCommand(): Promise<void> {
   }
 
   if (changes === 0) {
-    console.log("All mappings are in sync with Syncthing.");
+    console.log("All mappings are already registered in Syncthing. Nothing to recover.");
   } else {
-    console.log(`\n${changes} folder(s) added to Syncthing.`);
+    console.log(`\n${changes} folder(s) recovered in Syncthing.`);
   }
 }

@@ -4,16 +4,18 @@ import {
   addMapping,
   saveLocalConfig,
 } from "../config/local.js";
-import { loadMasterConfig } from "../config/master.js";
+import { loadMasterConfig, saveMasterConfig } from "../config/master.js";
 import { CliError, FolderConflictError } from "../errors.js";
 import { resolveAbsolutePath, ensureDir, promptPassword } from "../helpers.js";
 
 interface AddOptions {
+  label?: string;
+  stignore?: string;
   encryptionPassword?: string;
   force: boolean;
 }
 
-export async function addCommand(
+export async function attachCommand(
   folderId: string,
   localPath: string,
   opts: AddOptions
@@ -28,16 +30,26 @@ export async function addCommand(
   // S3モードでは暗号化が必須
   if (masterConfig.storageType === "s3" && !masterConfig.encryption) {
     throw new CliError(
-      "S3 storage mode requires encryption to be enabled. Set \"encryption\": true in master-config.json."
+      'S3 storage mode requires encryption to be enabled. Set "encryption": true in master-config.json.'
     );
   }
 
-  // マスターに存在するか確認
-  const masterFolder = masterConfig.folders.find((f) => f.id === folderId);
+  // マスターにフォルダが存在するか確認、なければ登録
+  let masterFolder = masterConfig.folders.find((f) => f.id === folderId);
   if (!masterFolder) {
-    throw new CliError(
-      `Folder "${folderId}" not found in master config. Available: ${masterConfig.folders.map((f) => f.id).join(", ")}`
-    );
+    const label = opts.label ?? folderId;
+    const stignore = opts.stignore
+      ? opts.stignore.split(",").map((s) => s.trim())
+      : undefined;
+
+    masterFolder = {
+      id: folderId,
+      label,
+      ...(stignore ? { stignore } : {}),
+    };
+    masterConfig.folders.push(masterFolder);
+    await saveMasterConfig(localConfig.metaFolderPath, masterConfig);
+    console.log(`Folder "${folderId}" registered in master config.`);
   }
 
   // パスを正規化
@@ -69,7 +81,7 @@ export async function addCommand(
     const stignorePath = join(absPath, ".stignore");
     try {
       await writeFile(stignorePath, masterFolder.stignore.join("\n") + "\n", {
-        flag: "wx", // 既存の場合は上書きしない
+        flag: "wx",
       });
     } catch {
       // 既に存在する場合はスキップ
@@ -80,19 +92,19 @@ export async function addCommand(
   let encryptionPassword: string | undefined;
   if (masterConfig.encryption) {
     encryptionPassword =
-      opts.encryptionPassword ??
-      localConfig.encryptionPassword;
+      opts.encryptionPassword ?? localConfig.encryptionPassword;
 
     if (!encryptionPassword) {
       encryptionPassword = await promptPassword(
         "Encryption is enabled. Enter password: "
       );
       if (!encryptionPassword) {
-        throw new CliError("Encryption password is required when encryption is enabled.");
+        throw new CliError(
+          "Encryption password is required when encryption is enabled."
+        );
       }
     }
 
-    // パスワードをローカル設定に保存（未設定の場合）
     if (!localConfig.encryptionPassword) {
       localConfig.encryptionPassword = encryptionPassword;
       await saveLocalConfig(localConfig);
