@@ -3,6 +3,7 @@ export interface MasterConfig {
   version: number;
   relayDeviceId: string;
   relayAddress: string; // e.g. "tcp://100.x.x.x:22000"
+  storageType?: "ebs" | "s3"; // リレーのストレージバックエンド（デフォルト: "ebs"）
   encryption?: boolean; // true = リレー上のファイルを暗号化（Syncthing Untrusted Device）
   folders: MasterFolder[];
 }

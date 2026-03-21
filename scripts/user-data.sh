@@ -5,8 +5,9 @@ LOG_FILE="/var/log/quietsync-relay-setup.log"
 exec > >(tee -a "$LOG_FILE") 2>&1
 echo "=== Setup started at $(date) ==="
 
-# CERT_BUCKET is injected by CDK UserData
+# CERT_BUCKET, STORAGE_TYPE are injected by CDK UserData
 : "${CERT_BUCKET:?CERT_BUCKET must be set}"
+: "${STORAGE_TYPE:=ebs}"
 
 # --- System update ---
 apt-get update -y
@@ -44,12 +45,57 @@ echo "deb [signed-by=/usr/share/keyrings/syncthing-archive-keyring.gpg] https://
 apt-get update -y
 apt-get install -y syncthing
 
+# --- Install mountpoint-s3 (S3 storage mode only) ---
+if [ "$STORAGE_TYPE" = "s3" ]; then
+  : "${DATA_BUCKET:?DATA_BUCKET must be set when STORAGE_TYPE=s3}"
+  curl -fsSL "https://s3.amazonaws.com/mountpoint-s3-release/latest/arm64/mount-s3.deb" -o /tmp/mount-s3.deb
+  apt-get install -y /tmp/mount-s3.deb
+  rm -f /tmp/mount-s3.deb
+fi
+
 # --- Create syncthing user ---
 useradd -m -s /bin/bash syncthing || true  # already exists on re-provision
 
 # --- Syncthing data directory ---
 SYNC_DATA_DIR="/home/syncthing/sync-data"
-mkdir -p "$SYNC_DATA_DIR"
+
+if [ "$STORAGE_TYPE" = "s3" ]; then
+  mkdir -p "$SYNC_DATA_DIR"
+
+  # systemd mount unit for mountpoint-s3
+  SYNCTHING_UID=$(id -u syncthing)
+  SYNCTHING_GID=$(id -g syncthing)
+  cat > /etc/systemd/system/home-syncthing-sync\\x2ddata.mount << MOUNTUNIT
+[Unit]
+Description=Mountpoint-S3 mount for Syncthing data
+After=network-online.target
+Wants=network-online.target
+
+[Mount]
+What=${DATA_BUCKET}
+Where=${SYNC_DATA_DIR}
+Type=fuse.mount-s3
+Options=--allow-other,--uid=${SYNCTHING_UID},--gid=${SYNCTHING_GID},--dir-mode=0755,--file-mode=0644,--region=${REGION}
+
+[Install]
+WantedBy=multi-user.target
+MOUNTUNIT
+
+  systemctl daemon-reload
+  systemctl enable --now home-syncthing-sync\\x2ddata.mount
+
+  # Verify mount succeeded
+  if ! mountpoint -q "$SYNC_DATA_DIR"; then
+    echo "ERROR: Failed to mount S3 bucket to $SYNC_DATA_DIR" >&2
+    exit 1
+  fi
+  echo "S3 bucket ${DATA_BUCKET} mounted at ${SYNC_DATA_DIR}"
+else
+  mkdir -p "$SYNC_DATA_DIR"
+fi
+
+# Save storage config for health check
+echo "STORAGE_TYPE=${STORAGE_TYPE}" > /etc/quietsync-env
 
 # --- Syncthing certificate restore/generate ---
 SYNCTHING_STATE_DIR="/home/syncthing/.local/state/syncthing"
@@ -129,12 +175,27 @@ WantedBy=multi-user.target
 UNIT
 
 systemctl daemon-reload
+
+# S3モード: Syncthingのマウント依存を追加
+if [ "$STORAGE_TYPE" = "s3" ]; then
+  mkdir -p /etc/systemd/system/syncthing.service.d
+  cat > /etc/systemd/system/syncthing.service.d/s3-mount.conf << 'DROPIN'
+[Unit]
+RequiresMountsFor=/home/syncthing/sync-data
+After=home-syncthing-sync\x2ddata.mount
+Requires=home-syncthing-sync\x2ddata.mount
+DROPIN
+  systemctl daemon-reload
+fi
+
 systemctl enable --now syncthing
 
 # --- Health check (systemd timer, 15分ごと) ---
 install -m 755 /dev/stdin /usr/local/bin/quietsync-relay-health-check << 'HEALTHSCRIPT'
 #!/bin/bash
 set -uo pipefail
+
+source /etc/quietsync-env 2>/dev/null || true
 
 TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
 REGION=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/region)
@@ -148,6 +209,14 @@ DISK_USAGE=$(df / --output=pcent | tail -1 | tr -d ' %')
 if [ "$DISK_USAGE" -gt 85 ]; then
   HEALTHY=0
   ISSUES="${ISSUES}disk=${DISK_USAGE}% "
+fi
+
+# Check 1b: S3マウント (S3モードのみ)
+if [ "${STORAGE_TYPE:-ebs}" = "s3" ]; then
+  if ! mountpoint -q /home/syncthing/sync-data; then
+    HEALTHY=0
+    ISSUES="${ISSUES}s3mount=unmounted "
+  fi
 fi
 
 # Check 2: メモリ使用率

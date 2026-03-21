@@ -48,6 +48,8 @@ quietsync bridges the gap between cloud sync services and self-hosted solutions:
 
 ## Cost
 
+Base cost with the default 30GB storage (us-east-1):
+
 | Resource | Monthly |
 |---|---|
 | EC2 t4g.nano | ~$3.1 |
@@ -56,6 +58,19 @@ quietsync bridges the gap between cloud sync services and self-hosted solutions:
 | CloudWatch custom metrics | ~$0.90 |
 | S3, Lambda, SNS | ~$0 |
 | **Total** | **~$7.2/month** |
+
+### Storage cost scaling
+
+The cost changes primarily with EBS volume size. You can configure it via `-c volumeSizeGb=<size>` at deploy time.
+
+| Storage | EBS | Snapshots* | Total (incl. fixed) |
+|---|---|---|---|
+| 30 GB (default) | $2.4 | ~$0.75 | **~$7.2/month** |
+| 100 GB | $8.0 | ~$2.5 | **~$14.5/month** |
+| 500 GB | $40.0 | ~$12.5 | **~$56.5/month** |
+| 1 TB | $80.0 | ~$25.0 | **~$109/month** |
+
+\* EBS Snapshots are incremental — actual cost depends on daily change rate. Estimates assume ~10% daily change with 7 generations. Fixed costs (EC2, CloudWatch, etc.) are ~$4.0/month.
 
 ## Prerequisites
 

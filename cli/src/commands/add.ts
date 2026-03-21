@@ -25,6 +25,13 @@ export async function addCommand(
     localConfig.syncthingApiKey
   );
 
+  // S3モードでは暗号化が必須
+  if (masterConfig.storageType === "s3" && !masterConfig.encryption) {
+    throw new CliError(
+      "S3 storage mode requires encryption to be enabled. Set \"encryption\": true in master-config.json."
+    );
+  }
+
   // マスターに存在するか確認
   const masterFolder = masterConfig.folders.find((f) => f.id === folderId);
   if (!masterFolder) {

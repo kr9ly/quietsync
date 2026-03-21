@@ -17,9 +17,11 @@ import { readFileSync } from "fs";
 import { join } from "path";
 
 export interface QuietSyncStackProps extends cdk.StackProps {
-  /** EBS volume size in GB (default: 30) */
+  /** Storage backend: "ebs" (default) or "s3" (mountpoint-s3) */
+  readonly storageType?: "ebs" | "s3";
+  /** EBS volume size in GB (default: 30, ignored when storageType is "s3") */
   readonly volumeSizeGb?: number;
-  /** EBS snapshot retention count (default: 7) */
+  /** EBS snapshot retention count (default: 7, ignored when storageType is "s3") */
   readonly snapshotRetainCount?: number;
   /** Email address for alert notifications */
   readonly alertEmail?: string;
@@ -33,6 +35,7 @@ export class QuietSyncStack extends cdk.Stack {
   ) {
     super(scope, id, props);
 
+    const storageType = props?.storageType ?? "ebs";
     const volumeSizeGb = props?.volumeSizeGb ?? 30;
     const snapshotRetainCount = props?.snapshotRetainCount ?? 7;
     const alertEmail = props?.alertEmail;
@@ -69,6 +72,21 @@ export class QuietSyncStack extends cdk.Stack {
         },
       ],
     });
+
+    // ============================================================
+    // Syncthing Data Storage (S3 mode)
+    // ============================================================
+
+    let dataBucket: s3.Bucket | undefined;
+    if (storageType === "s3") {
+      dataBucket = new s3.Bucket(this, "DataBucket", {
+        bucketName: `quietsync-data-${this.account}`,
+        encryption: s3.BucketEncryption.S3_MANAGED,
+        blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+        versioned: false, // Syncthingが独自にバージョン管理するため不要
+        removalPolicy: cdk.RemovalPolicy.RETAIN,
+      });
+    }
 
     // ============================================================
     // Tailscale Auth Key Rotation
@@ -150,6 +168,9 @@ export class QuietSyncStack extends cdk.Stack {
 
     authKeyParam.grantRead(role);
     certBucket.grantReadWrite(role);
+    if (dataBucket) {
+      dataBucket.grantReadWrite(role);
+    }
     role.addToPolicy(
       new iam.PolicyStatement({
         actions: ["cloudwatch:PutMetricData"],
@@ -163,6 +184,10 @@ export class QuietSyncStack extends cdk.Stack {
     // User Data スクリプト (環境変数としてバケット名を注入)
     const userData = ec2.UserData.forLinux();
     userData.addCommands(`export CERT_BUCKET="${certBucket.bucketName}"`);
+    userData.addCommands(`export STORAGE_TYPE="${storageType}"`);
+    if (dataBucket) {
+      userData.addCommands(`export DATA_BUCKET="${dataBucket.bucketName}"`);
+    }
     const userDataScript = readFileSync(
       join(__dirname, "..", "scripts", "user-data.sh"),
       "utf-8"
@@ -186,53 +211,57 @@ export class QuietSyncStack extends cdk.Stack {
       blockDevices: [
         {
           deviceName: "/dev/sda1",
-          volume: ec2.BlockDeviceVolume.ebs(volumeSizeGb, {
-            volumeType: ec2.EbsDeviceVolumeType.GP3,
-            encrypted: true,
-          }),
+          volume: ec2.BlockDeviceVolume.ebs(
+            storageType === "s3" ? 8 : volumeSizeGb,
+            {
+              volumeType: ec2.EbsDeviceVolumeType.GP3,
+              encrypted: true,
+            }
+          ),
         },
       ],
     });
 
-    // タグ付け (DLMポリシーのターゲット用)
-    cdk.Tags.of(instance).add("quietsync:backup", "true");
-
     // ============================================================
-    // EBS Snapshot Lifecycle (DLM)
+    // EBS Snapshot Lifecycle (DLM) - EBS mode only
     // ============================================================
 
-    const dlmRole = new iam.Role(this, "DlmRole", {
-      assumedBy: new iam.ServicePrincipal("dlm.amazonaws.com"),
-      managedPolicies: [
-        iam.ManagedPolicy.fromAwsManagedPolicyName("service-role/AWSDataLifecycleManagerServiceRole"),
-      ],
-    });
+    if (storageType === "ebs") {
+      cdk.Tags.of(instance).add("quietsync:backup", "true");
 
-    new dlm.CfnLifecyclePolicy(this, "EbsSnapshotPolicy", {
-      description: "Daily EBS snapshots for quietsync-relay",
-      state: "ENABLED",
-      executionRoleArn: dlmRole.roleArn,
-      policyDetails: {
-        resourceTypes: ["INSTANCE"],
-        targetTags: [
-          { key: "quietsync:backup", value: "true" },
+      const dlmRole = new iam.Role(this, "DlmRole", {
+        assumedBy: new iam.ServicePrincipal("dlm.amazonaws.com"),
+        managedPolicies: [
+          iam.ManagedPolicy.fromAwsManagedPolicyName("service-role/AWSDataLifecycleManagerServiceRole"),
         ],
-        schedules: [
-          {
-            name: "DailySnapshot",
-            createRule: {
-              interval: 24,
-              intervalUnit: "HOURS",
-              times: ["04:00"], // UTC 04:00 = JST 13:00
+      });
+
+      new dlm.CfnLifecyclePolicy(this, "EbsSnapshotPolicy", {
+        description: "Daily EBS snapshots for quietsync-relay",
+        state: "ENABLED",
+        executionRoleArn: dlmRole.roleArn,
+        policyDetails: {
+          resourceTypes: ["INSTANCE"],
+          targetTags: [
+            { key: "quietsync:backup", value: "true" },
+          ],
+          schedules: [
+            {
+              name: "DailySnapshot",
+              createRule: {
+                interval: 24,
+                intervalUnit: "HOURS",
+                times: ["04:00"], // UTC 04:00 = JST 13:00
+              },
+              retainRule: {
+                count: snapshotRetainCount,
+              },
+              copyTags: true,
             },
-            retainRule: {
-              count: snapshotRetainCount,
-            },
-            copyTags: true,
-          },
-        ],
-      },
-    });
+          ],
+        },
+      });
+    }
 
     // ============================================================
     // CloudWatch Alarm - ヘルスチェック
@@ -274,5 +303,12 @@ export class QuietSyncStack extends cdk.Stack {
       value: certBucket.bucketName,
       description: "S3 bucket storing Syncthing certificates for Device ID persistence",
     });
+
+    if (dataBucket) {
+      new cdk.CfnOutput(this, "DataBucketName", {
+        value: dataBucket.bucketName,
+        description: "S3 bucket for Syncthing data (mountpoint-s3)",
+      });
+    }
   }
 }

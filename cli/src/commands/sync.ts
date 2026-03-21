@@ -12,6 +12,13 @@ export async function syncCommand(): Promise<void> {
     localConfig.syncthingApiKey
   );
 
+  // S3モードでは暗号化が必須
+  if (masterConfig.storageType === "s3" && !masterConfig.encryption) {
+    throw new CliError(
+      "S3 storage mode requires encryption to be enabled. Set \"encryption\": true in master-config.json."
+    );
+  }
+
   // 暗号化が有効な場合、パスワードの存在を確認
   const encryptionPassword = masterConfig.encryption
     ? localConfig.encryptionPassword
