@@ -10,10 +10,21 @@ export interface RelayInfo {
 /**
  * Tailscale ネットワーク上の quietsync-relay を自動検出し、
  * ディスカバリーエンドポイントからリレー情報を取得する。
+ * 同名のデバイスが複数ある場合は、実際に応答するものを採用する。
  */
 export async function discoverRelay(): Promise<RelayInfo> {
-  const relayIp = findRelayIp();
-  return fetchRelayInfo(relayIp);
+  const candidateIps = findRelayIps();
+
+  // 全候補に並行リクエスト、最初に成功したものを返す
+  const result = await Promise.any(
+    candidateIps.map((ip) => fetchRelayInfo(ip))
+  ).catch(() => {
+    throw new CliError(
+      "No reachable quietsync-relay found. Is the relay running and connected to Tailscale?"
+    );
+  });
+
+  return result;
 }
 
 /**
@@ -21,19 +32,10 @@ export async function discoverRelay(): Promise<RelayInfo> {
  */
 export async function fetchRelayInfo(relayIp: string): Promise<RelayInfo> {
   const url = `http://${relayIp}:8385/relay-info`;
-  let resp: Response;
-  try {
-    resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
-  } catch {
-    throw new CliError(
-      `Cannot reach relay discovery endpoint at ${url}. Is the relay running?`
-    );
-  }
+  const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
 
   if (!resp.ok) {
-    throw new CliError(
-      `Relay discovery returned ${resp.status}. The relay may still be starting up.`
-    );
+    throw new Error(`Discovery returned ${resp.status}`);
   }
 
   const data = (await resp.json()) as Record<string, unknown>;
@@ -42,16 +44,16 @@ export async function fetchRelayInfo(relayIp: string): Promise<RelayInfo> {
   const syncthingApiKey = data.syncthingApiKey as string | undefined;
 
   if (!deviceId || !address || !syncthingApiKey) {
-    throw new CliError("Relay discovery returned incomplete data.");
+    throw new Error("Incomplete relay info");
   }
 
   return { deviceId, address, syncthingApiKey };
 }
 
 /**
- * `tailscale status --json` から quietsync-relay の Tailscale IP を検出する。
+ * `tailscale status --json` から全ての quietsync-relay の IPv4 を収集する。
  */
-function findRelayIp(): string {
+function findRelayIps(): string[] {
   let output: string;
   try {
     output = childProcess.execFileSync("tailscale", ["status", "--json"], {
@@ -65,18 +67,23 @@ function findRelayIp(): string {
   }
 
   const status = JSON.parse(output) as TailscaleStatus;
+  const ips: string[] = [];
 
-  // Peer の中から quietsync-relay を探す
   for (const [, peer] of Object.entries(status.Peer ?? {})) {
     if (peer.HostName === "quietsync-relay") {
-      const ip = peer.TailscaleIPs?.[0];
-      if (ip) return ip;
+      // IPv4 のみ使用（IPv6 の fd7a:... は除外）
+      const ipv4 = peer.TailscaleIPs?.find((ip) => !ip.includes(":"));
+      if (ipv4) ips.push(ipv4);
     }
   }
 
-  throw new CliError(
-    'No "quietsync-relay" found on your Tailscale network. Is the relay deployed and connected to Tailscale?'
-  );
+  if (ips.length === 0) {
+    throw new CliError(
+      'No "quietsync-relay" found on your Tailscale network. Is the relay deployed and connected to Tailscale?'
+    );
+  }
+
+  return ips;
 }
 
 interface TailscaleStatus {
